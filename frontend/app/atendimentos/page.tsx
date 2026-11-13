@@ -22,7 +22,7 @@ const ROTULO_PAPEL: Record<string, string> = { admin: "Coordenação", psicologo
 const campo = "w-full rounded-xl border border-[#e8e3dc] bg-white px-3 py-1.5 text-sm";
 
 const agoraLocal = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-const hoje = () => new Date().toISOString().slice(0, 10);
+const hoje = () => agoraLocal().slice(0, 10);
 const formatarDataHora = (valor: string) => new Date(valor).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
 const formatarData = (valor?: string) => (valor ? new Date(`${valor.slice(0, 10)}T12:00:00`).toLocaleDateString("pt-BR") : "");
 const escapar = (valor: unknown) => String(valor ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" }[c] as string));
