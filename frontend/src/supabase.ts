@@ -1,8 +1,8 @@
 ﻿const CHAVE_SESSAO = "renascer.supabase.session";
 
-export type Papel = "admin" | "recepcao" | "psicologo" | "assistente_social";
+export type Papel = "admin" | "recepcao" | "psicologo" | "assistente_social" | "educador";
 export type AreaAtendimento = "social" | "psicologico";
-const PAPEIS_VALIDOS: string[] = ["admin", "recepcao", "psicologo", "assistente_social"];
+const PAPEIS_VALIDOS: string[] = ["admin", "recepcao", "psicologo", "assistente_social", "educador"];
 /** Perfis que somente consultam o cadastro (sem criar, editar ou inativar). */
 export const PAPEIS_SO_LEITURA_CADASTRO: string[] = ["psicologo", "assistente_social"];
 /** Perfis que abrem o módulo de atendimentos (a coordenação vê apenas a área social). */
@@ -238,9 +238,9 @@ export function validarArquivo(arquivo: File, tiposAceitos: string[]): string {
   return "";
 }
 
-async function enviarArquivo(caminho: string, arquivo: File, token: string): Promise<void> {
+async function enviarArquivo(caminho: string, arquivo: File, token: string, bucket = BUCKET_CADASTROS): Promise<void> {
   const config = await configuracao();
-  const resposta = await fetch(`${config.url}/storage/v1/object/${BUCKET_CADASTROS}/${caminho}`, {
+  const resposta = await fetch(`${config.url}/storage/v1/object/${bucket}/${caminho}`, {
     method: "POST",
     headers: { apikey: config.anonKey, Authorization: `Bearer ${token}`, "Content-Type": arquivo.type },
     body: arquivo,
@@ -252,28 +252,37 @@ async function enviarArquivo(caminho: string, arquivo: File, token: string): Pro
   }
 }
 
-export async function baixarArquivoCadastro(caminho: string, token: string): Promise<Blob> {
+export async function baixarArquivoCadastro(caminho: string, token: string, bucket = BUCKET_CADASTROS): Promise<Blob> {
   const config = await configuracao();
-  const resposta = await fetch(`${config.url}/storage/v1/object/authenticated/${BUCKET_CADASTROS}/${caminho}`, {
+  const resposta = await fetch(`${config.url}/storage/v1/object/authenticated/${bucket}/${caminho}`, {
     headers: { apikey: config.anonKey, Authorization: `Bearer ${token}` },
   });
   if (!resposta.ok) throw new Error("Não foi possível abrir o arquivo.");
   return resposta.blob();
 }
 
-async function removerArquivo(caminho: string, token: string): Promise<void> {
+async function removerArquivo(caminho: string, token: string, bucket = BUCKET_CADASTROS): Promise<void> {
   const config = await configuracao();
-  await fetch(`${config.url}/storage/v1/object/${BUCKET_CADASTROS}/${caminho}`, {
+  await fetch(`${config.url}/storage/v1/object/${bucket}/${caminho}`, {
     method: "DELETE",
     headers: { apikey: config.anonKey, Authorization: `Bearer ${token}` },
   });
+}
+
+/** randomUUID só existe em contexto seguro (HTTPS/localhost); pela rede local em HTTP usa getRandomValues. */
+function novoUuid(): string {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80;
+  const h = Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
 
 /** Envia a foto para o bucket privado, grava o caminho no cadastro e remove a foto anterior. */
 export async function anexarFoto(pessoaId: string, arquivo: File, caminhoAnterior: string | null | undefined, token: string): Promise<string> {
   const erro = validarArquivo(arquivo, TIPOS_FOTO);
   if (erro) throw new Error(erro);
-  const caminho = `fotos/${pessoaId}/${crypto.randomUUID()}.${extensaoDoTipo(arquivo.type)}`;
+  const caminho = `fotos/${pessoaId}/${novoUuid()}.${extensaoDoTipo(arquivo.type)}`;
   await enviarArquivo(caminho, arquivo, token);
   try {
     await requisicaoSupabase(`/rest/v1/pessoas_atendidas?id=eq.${encodeURIComponent(pessoaId)}`, {
@@ -291,7 +300,7 @@ export async function anexarFoto(pessoaId: string, arquivo: File, caminhoAnterio
 export async function anexarTermoAssinado(pessoaId: string, consentimentoId: string, arquivo: File, versaoTermo: string | null, caminhoAnterior: string | null | undefined, token: string): Promise<string> {
   const erro = validarArquivo(arquivo, TIPOS_TERMO);
   if (erro) throw new Error(erro);
-  const caminho = `termos/${pessoaId}/${crypto.randomUUID()}.${extensaoDoTipo(arquivo.type)}`;
+  const caminho = `termos/${pessoaId}/${novoUuid()}.${extensaoDoTipo(arquivo.type)}`;
   await enviarArquivo(caminho, arquivo, token);
   try {
     await requisicaoSupabase(`/rest/v1/consentimentos_cadastro?id=eq.${encodeURIComponent(consentimentoId)}`, {
@@ -307,8 +316,6 @@ export async function anexarTermoAssinado(pessoaId: string, consentimentoId: str
 }
 
 function converterPessoa(pessoa: any, familia: any = {}, relacionados: any = {}): any {
-  const nomesProgramas: Record<string, string> = { 'Projeto "Mãos que Transformam"': "Projeto Mãos que Transformam", 'Projeto "Entrelaços"': "Projeto Entrelaços" };
-  const nomesBeneficios: Record<string, string> = { "Benefício de Prestação Continuada - BPC": "BPC", "Programa Auxílio Brasil": "Auxílio Brasil" };
   return {
     ...pessoa,
     id: pessoa.id,
@@ -402,6 +409,7 @@ function converterPessoa(pessoa: any, familia: any = {}, relacionados: any = {})
     consentStatus: relacionados.consentimento?.status || "pendente",
     consentVersion: relacionados.consentimento?.versao_termo,
     consentId: relacionados.consentimento?.id,
+    imageAuth: relacionados.consentimento?.autoriza_imagem == null ? "" : String(relacionados.consentimento.autoriza_imagem),
     consentDocumentPath: relacionados.consentimento?.documento_storage_path,
     photoPath: pessoa.foto_storage_path,
     seekingWork: pessoa.procura_trabalho == null ? "" : String(pessoa.procura_trabalho),
@@ -412,8 +420,8 @@ function converterPessoa(pessoa: any, familia: any = {}, relacionados: any = {})
     pastWorkHistory: pessoa.historico_profissional,
     notes: pessoa.observacoes_gerais,
     activities: (relacionados.activities || []).map((item: any) => item.nome),
-    programs: (relacionados.programs || []).map((item: any) => nomesProgramas[item.nome] || item.nome),
-    benefits: (relacionados.benefits || []).map((item: any) => nomesBeneficios[item.nome] || item.nome),
+    programs: (relacionados.programs || []).map((item: any) => item.nome),
+    benefits: (relacionados.benefits || []).map((item: any) => item.nome),
   };
 }
 
@@ -461,48 +469,6 @@ function traduzirFormulario(dados: Record<string, any>): { familia: Record<strin
   if (dados.familia_id) familia.id = dados.familia_id;
   if (dados.id) pessoa.id = dados.id;
   return { familia, pessoa };
-}
-
-async function gravarLinha(tabela: string, dados: any, token: string, id?: string): Promise<any> {
-  const caminho = id ? `/rest/v1/${tabela}?id=eq.${encodeURIComponent(id)}` : `/rest/v1/${tabela}`;
-  const linhas = await requisicaoSupabase(caminho, { token, metodo: id ? "PATCH" : "POST", corpo: dados, preferencia: "return=representation" });
-  return linhas?.[0];
-}
-
-const catalogos: Record<string, { tabela: string; chave: string; nomes: Record<string, string> }> = {
-  pessoa_beneficio: { tabela: "catalogo_beneficios", chave: "beneficio_id", nomes: { BPC: "Benefício de Prestação Continuada - BPC", "Auxílio Brasil": "Programa Auxílio Brasil" } },
-  pessoa_atividade_interesse: { tabela: "catalogo_atividades", chave: "atividade_id", nomes: {} },
-  pessoa_programa_interesse: { tabela: "catalogo_programas", chave: "programa_id", nomes: { "Projeto Mãos que Transformam": 'Projeto "Mãos que Transformam"', "Projeto Entrelaços": 'Projeto "Entrelaços"' } },
-};
-
-async function sincronizarVinculos(tabelaVinculo: keyof typeof catalogos, idPessoa: string, valores: string[], token: string, detalheOutro: string | null = null): Promise<void> {
-  const config = catalogos[tabelaVinculo];
-  await requisicaoSupabase(`/rest/v1/${tabelaVinculo}?pessoa_atendida_id=eq.${encodeURIComponent(idPessoa)}`, { token, metodo: "DELETE" });
-  const nomes = [...new Set((valores || []).filter(Boolean).map((nome) => config.nomes[nome] || nome))];
-  if (!nomes.length) return;
-  const parametros = nomes.map((nome) => `"${nome.replaceAll('"', '\\"')}"`).join(",");
-  const opcoes = await requisicaoSupabase<LinhaSupabase[]>(`/rest/v1/${config.tabela}?select=id,nome&nome=in.(${encodeURIComponent(parametros)})`, { token });
-  const porNome = new Map(opcoes.map((item) => [item.nome, item.id]));
-  const vinculos = nomes.flatMap((nome) => porNome.has(nome) ? [{ pessoa_atendida_id: idPessoa, [config.chave]: porNome.get(nome), ...(tabelaVinculo === "pessoa_beneficio" && nome === "Outro benefício" && detalheOutro ? { detalhe_outro: detalheOutro } : {}) }] : []);
-  if (vinculos.length) await requisicaoSupabase(`/rest/v1/${tabelaVinculo}`, { token, metodo: "POST", corpo: vinculos, preferencia: "return=minimal" });
-}
-
-async function sincronizarResponsaveis(dados: Record<string, any>, pessoaId: string, familiaId: string, token: string): Promise<void> {
-  const responsaveis = [
-    { id: dados.mae_responsavel_id, nome_completo: dados.motherName, parentesco: "Mãe/responsável", data_nascimento: dados.motherBirthDate || null, trabalha: dados.motherWorks === "" ? null : dados.motherWorks === "true", trabalho_ou_fonte_renda: dados.motherIncome, telefone: dados.phone || null, whatsapp: dados.phoneWhatsapp === "" ? null : dados.phoneWhatsapp === "true", email: dados.email || null },
-    { id: dados.pai_responsavel_id, nome_completo: dados.fatherName, parentesco: "Pai/responsável", data_nascimento: dados.fatherBirthDate || null, trabalha: dados.fatherWorks === "" ? null : dados.fatherWorks === "true", trabalho_ou_fonte_renda: dados.fatherIncome, telefone: dados.phone || null, whatsapp: dados.phoneWhatsapp === "" ? null : dados.phoneWhatsapp === "true", email: dados.email || null },
-  ].filter((responsavel) => responsavel.nome_completo?.trim());
-  const idsMantidos = new Set(responsaveis.map((responsavel) => responsavel.id).filter(Boolean));
-  for (const idAntigo of [dados.mae_responsavel_id, dados.pai_responsavel_id].filter(Boolean)) {
-    if (!idsMantidos.has(idAntigo)) {
-      await requisicaoSupabase(`/rest/v1/responsaveis_familiares?id=eq.${encodeURIComponent(idAntigo)}`, { token, metodo: "DELETE" });
-    }
-  }
-  for (const responsavel of responsaveis) {
-    const id = responsavel.id;
-    delete responsavel.id;
-    await gravarLinha("responsaveis_familiares", { ...responsavel, familia_id: familiaId, pessoa_atendida_id: pessoaId }, token, id);
-  }
 }
 
 export async function salvarPessoa(dados: Record<string, any>, token: string): Promise<any> {
@@ -666,4 +632,123 @@ export async function resolverSolicitacaoAcesso(id: string, status: "aprovada" |
     token, metodo: "PATCH", preferencia: "return=minimal",
     corpo: { status, revisado_em: new Date().toISOString(), revisado_por: revisorId },
   });
+}
+
+// ---------------------------------------------------------------------------
+// Atividades, turmas, frequência e diário (migration 012)
+// ---------------------------------------------------------------------------
+
+const BUCKET_ATIVIDADES = "atividades-privadas";
+export const DIAS_SEMANA = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+/** Quem abre o módulo de atividades. */
+export const PAPEIS_ATIVIDADES: string[] = ["admin", "recepcao", "educador"];
+/** Quem monta turmas e participantes (o educador só registra frequência e diário). */
+export const PAPEIS_GESTAO_TURMAS: string[] = ["admin", "recepcao"];
+
+export type Turma = {
+  id: string; nome: string; atividade_id: string; atividade: string; dias_semana: number[];
+  hora_inicio: string | null; hora_fim: string | null; local: string | null; data_inicio: string; data_fim: string | null;
+  status: "ativa" | "encerrada"; educadores: { user_id: string; nome: string }[]; participantes: number;
+};
+export type ParticipanteTurma = {
+  pessoa_id: string; nome: string; data_nascimento: string; autoriza_imagem: boolean; data_entrada?: string;
+  presente?: boolean | null; justificativa?: string | null;
+};
+export type FotoDiario = { id: string; caminho: string; legenda: string | null; sem_pessoas: boolean; pessoas: string[] };
+export type EncontroAberto = {
+  encontro: { id: string; data: string; status: "realizado" | "cancelado"; motivo_cancelamento: string | null };
+  participantes: ParticipanteTurma[];
+  diario: { planejamento: string | null; relato: string | null; atualizado_em: string } | null;
+  fotos: FotoDiario[];
+};
+export type RelatorioTurma = {
+  turma: { nome: string; atividade: string; dias_semana: number[]; hora_inicio: string | null; hora_fim: string | null; local: string | null; educadores: string[] };
+  periodo: { de: string; ate: string };
+  encontros: { data: string; status: string; motivo_cancelamento: string | null; presentes: number; ausentes: number; planejamento: string | null; relato: string | null; fotos: number }[];
+  participantes: { nome: string; presencas: number; faltas: number; percentual: number | null }[];
+};
+export type DadosTurma = {
+  id?: string; atividadeId: string; nome: string; dias: number[]; inicio: string; fim: string; local: string;
+  dataInicio: string; dataFim: string; status: "ativa" | "encerrada"; educadores: string[];
+};
+
+const rpc = <T = any>(nome: string, corpo: Record<string, unknown>, token: string) =>
+  requisicaoSupabase<T>(`/rest/v1/rpc/${nome}`, { token, metodo: "POST", corpo });
+
+export const listarAtividades = (token: string) =>
+  requisicaoSupabase<{ id: string; nome: string }[]>("/rest/v1/catalogo_atividades?select=id,nome&ativo=eq.true&order=nome.asc", { token });
+export const listarEducadores = (token: string) => rpc<{ user_id: string; nome: string }[]>("listar_educadores", {}, token);
+export const listarTurmas = (token: string) => rpc<Turma[]>("listar_turmas_detalhadas", {}, token);
+
+export const salvarTurma = (d: DadosTurma, token: string) => rpc<string>("salvar_turma", {
+  p_id: d.id ?? null, p_atividade: d.atividadeId, p_nome: d.nome, p_dias: d.dias, p_inicio: d.inicio || null, p_fim: d.fim || null,
+  p_local: d.local, p_data_inicio: d.dataInicio || null, p_data_fim: d.dataFim || null, p_status: d.status, p_educadores: d.educadores,
+}, token);
+
+export const atualizarParticipantes = (turmaId: string, adicionar: string[], remover: string[], motivo: string, token: string) =>
+  rpc("atualizar_participantes_turma", { p_turma: turmaId, p_adicionar: adicionar, p_remover: remover, p_motivo: motivo }, token);
+export const sugerirParticipantes = (turmaId: string, token: string) =>
+  rpc<{ id: string; nome: string; data_nascimento: string }[]>("sugerir_participantes", { p_turma: turmaId }, token);
+export const participantesDaTurma = (turmaId: string, token: string) => rpc<ParticipanteTurma[]>("participantes_da_turma", { p_turma: turmaId }, token);
+
+export const abrirEncontro = (turmaId: string, data: string, token: string) => rpc<EncontroAberto>("abrir_encontro", { p_turma: turmaId, p_data: data }, token);
+export const marcarEncontro = (encontroId: string, status: "realizado" | "cancelado", motivo: string, token: string) =>
+  rpc("marcar_encontro", { p_encontro: encontroId, p_status: status, p_motivo: motivo }, token);
+export const registrarFrequencia = (encontroId: string, itens: { pessoa_id: string; presente: boolean; justificativa?: string }[], token: string) =>
+  rpc<number>("registrar_frequencia", { p_encontro: encontroId, p_itens: itens }, token);
+export const salvarDiario = (encontroId: string, planejamento: string, relato: string, token: string) =>
+  rpc("salvar_diario", { p_encontro: encontroId, p_planejamento: planejamento, p_relato: relato }, token);
+export const relatorioTurma = (turmaId: string, de: string, ate: string, token: string) =>
+  rpc<RelatorioTurma>("relatorio_turma", { p_turma: turmaId, p_de: de || null, p_ate: ate || null }, token);
+
+/** Envia a foto ao storage privado e registra quem aparece nela; o banco exige autorização de imagem. */
+export async function enviarFotoDiario(encontroId: string, arquivo: File, legenda: string, semPessoas: boolean, pessoas: string[], token: string): Promise<string> {
+  const erro = validarArquivo(arquivo, TIPOS_FOTO);
+  if (erro) throw new Error(erro);
+  const caminho = `diarios/${encontroId}/${novoUuid()}.${extensaoDoTipo(arquivo.type)}`;
+  await enviarArquivo(caminho, arquivo, token, BUCKET_ATIVIDADES);
+  try {
+    return await rpc<string>("registrar_foto_diario", { p_encontro: encontroId, p_caminho: caminho, p_legenda: legenda, p_sem_pessoas: semPessoas, p_pessoas: pessoas }, token);
+  } catch (falha) {
+    await removerArquivo(caminho, token, BUCKET_ATIVIDADES).catch(() => {});
+    throw falha;
+  }
+}
+export async function removerFotoDiario(foto: FotoDiario, token: string): Promise<void> {
+  await requisicaoSupabase(`/rest/v1/diario_fotos?id=eq.${encodeURIComponent(foto.id)}`, { token, metodo: "DELETE", preferencia: "return=minimal" });
+  await removerArquivo(foto.caminho, token, BUCKET_ATIVIDADES).catch(() => {});
+}
+export const baixarFotoDiario = (caminho: string, token: string) => baixarArquivoCadastro(caminho, token, BUCKET_ATIVIDADES);
+
+/** Autorização de uso de imagem no cadastro (base para fotos no diário). */
+export async function definirAutorizacaoImagem(consentimentoId: string, autoriza: boolean, token: string): Promise<void> {
+  await requisicaoSupabase(`/rest/v1/consentimentos_cadastro?id=eq.${encodeURIComponent(consentimentoId)}`, {
+    token, metodo: "PATCH", preferencia: "return=minimal", corpo: { autoriza_imagem: autoriza },
+  });
+}
+
+// Catálogos gerenciáveis: atividades (013), programas e benefícios (014)
+export type TipoCatalogo = "atividades" | "programas" | "beneficios";
+export type ItemCatalogo = { id: string; nome: string; ativo: boolean; turmas: number; interessados: number };
+
+const CATALOGOS: Record<TipoCatalogo, { tabela: string; vinculo: string; salvar: string }> = {
+  atividades: { tabela: "catalogo_atividades", vinculo: "pessoa_atividade_interesse", salvar: "salvar_atividade" },
+  programas: { tabela: "catalogo_programas", vinculo: "pessoa_programa_interesse", salvar: "salvar_programa" },
+  beneficios: { tabela: "catalogo_beneficios", vinculo: "pessoa_beneficio", salvar: "salvar_beneficio" },
+};
+
+export async function listarCatalogoGestao(tipo: TipoCatalogo, token: string): Promise<ItemCatalogo[]> {
+  const c = CATALOGOS[tipo];
+  const turmas = tipo === "atividades" ? ",turmas(count)" : "";
+  const linhas = await requisicaoSupabase<LinhaSupabase[]>(`/rest/v1/${c.tabela}?select=id,nome,ativo${turmas},interessados:${c.vinculo}(count)&order=nome.asc`, { token });
+  return linhas.map((l) => ({ id: l.id, nome: l.nome, ativo: l.ativo, turmas: l.turmas?.[0]?.count ?? 0, interessados: l.interessados?.[0]?.count ?? 0 }));
+}
+export const salvarItemCatalogo = (tipo: TipoCatalogo, id: string | null, nome: string, ativo: boolean, token: string) =>
+  rpc<string>(CATALOGOS[tipo].salvar, { p_id: id, p_nome: nome, p_ativo: ativo }, token);
+
+/** Nomes ativos de programas e benefícios para montar o formulário de cadastro. "Outro benefício" fica por último. */
+export async function listarNomesCatalogo(tipo: "programas" | "beneficios", token: string): Promise<string[]> {
+  const linhas = await requisicaoSupabase<{ nome: string }[]>(`/rest/v1/${CATALOGOS[tipo].tabela}?select=nome&ativo=eq.true&order=nome.asc`, { token });
+  const nomes = linhas.map((l) => l.nome);
+  return tipo === "beneficios" ? [...nomes.filter((n) => n !== "Outro benefício"), ...nomes.filter((n) => n === "Outro benefício")] : nomes;
 }
