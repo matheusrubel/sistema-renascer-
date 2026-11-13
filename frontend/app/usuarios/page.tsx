@@ -14,6 +14,7 @@ const PAPEIS: { valor: Papel; rotulo: string; descricao: string }[] = [
   { valor: "admin", rotulo: "Coordenação (administrador)", descricao: "Gerencia usuários e acessos, edita o cadastro e lê o registro social. Não vê o psicológico." },
   { valor: "recepcao", rotulo: "Recepção", descricao: "Cria e edita cadastros. Não acessa atendimentos." },
   { valor: "psicologo", rotulo: "Psicologia", descricao: "Registra e lê o atendimento psicológico. Consulta o cadastro." },
+  { valor: "educador", rotulo: "Educação (educador)", descricao: "Vê só as próprias turmas: registra frequência, diário e fotos. Não acessa cadastro completo, atendimentos nem relatórios." },
   { valor: "assistente_social", rotulo: "Serviço social", descricao: "Registra e lê o atendimento social. Consulta o cadastro." },
 ];
 const ROTULO = Object.fromEntries(PAPEIS.map((p) => [p.valor, p.rotulo])) as Record<string, string>;
@@ -73,7 +74,18 @@ export default function UsuariosPage() {
 
   async function copiarSenha() {
     if (!senhaGerada) return;
-    try { await navigator.clipboard.writeText(senhaGerada.senha); setCopiado(true); } catch { setErro("Não foi possível copiar. Selecione a senha e copie manualmente."); }
+    try {
+      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(senhaGerada.senha);
+      else {
+        // Sem contexto seguro (HTTP na rede local): usa o método antigo de cópia.
+        const campo = document.createElement("textarea");
+        campo.value = senhaGerada.senha; campo.style.position = "fixed"; campo.style.opacity = "0";
+        document.body.appendChild(campo); campo.select();
+        const ok = document.execCommand("copy"); campo.remove();
+        if (!ok) throw new Error("copy");
+      }
+      setCopiado(true);
+    } catch { setErro("Não foi possível copiar. Selecione a senha e copie manualmente."); }
   }
 
   if (!verificada) return <main className="grid min-h-screen place-items-center bg-[#f7f5f2] text-sm text-[#817b89]">Carregando...</main>;

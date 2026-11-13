@@ -2,7 +2,7 @@ import { Body, Controller, Get, Headers, HttpException, Param, Patch, Post } fro
 import { randomInt } from "node:crypto";
 import { obterConfiguracaoSupabase } from "./env";
 
-const PAPEIS = ["admin", "recepcao", "psicologo", "assistente_social"] as const;
+const PAPEIS = ["admin", "recepcao", "psicologo", "assistente_social", "educador"] as const;
 type Papel = (typeof PAPEIS)[number];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;

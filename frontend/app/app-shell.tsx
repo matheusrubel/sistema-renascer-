@@ -9,6 +9,7 @@ const ITEM_DA_ROTA: Record<string, ItemMenu> = {
   "/": "cadastros",
   "/relatorios": "relatorios",
   "/atendimentos": "atendimentos",
+  "/atividades": "atividades",
   "/usuarios": "usuarios",
 };
 
