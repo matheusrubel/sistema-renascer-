@@ -5,7 +5,7 @@ import { ArrowLeft, UserMinus, UserPlus } from "lucide-react";
 import { BotaoIcone } from "../botao-icone";
 import { useDialogos } from "@/components/dialogos";
 import {
-  atualizarParticipantes, buscarPessoasParaAtendimento, participantesDaTurma, sugerirParticipantes,
+  atualizarParticipantes, buscarPessoasTurma, participantesDaTurma, sugerirParticipantes,
   type ParticipanteTurma, type Turma,
 } from "../../src/supabase";
 import { dataBR, diasTexto, horarioTexto, idadeDe } from "./util";
@@ -36,7 +36,7 @@ export function Participantes({ turma, token, aoVoltar }: { turma: Turma; token:
   useEffect(() => {
     if (busca.trim().length < 2) { setResultados([]); return; }
     const espera = setTimeout(() => {
-      buscarPessoasParaAtendimento(busca, token).then(setResultados).catch((e: Error) => setErro(e.message));
+      buscarPessoasTurma(busca, token).then(setResultados).catch((e: Error) => setErro(e.message));
     }, 300);
     return () => clearTimeout(espera);
   }, [busca, token]);

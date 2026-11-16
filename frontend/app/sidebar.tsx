@@ -17,9 +17,9 @@ const ICONE = "h-5 w-5";
 /** `papeis` vazio = todos os perfis, exceto o de educador (que só enxerga as atividades). */
 const ITENS: { id: ItemMenu; label: string; href: string; icon: React.ReactNode; papeis?: string[] }[] = [
   { id: "cadastros", label: "Cadastros", href: "/", icon: <Users className={ICONE} /> },
-  { id: "relatorios", label: "Relatórios cadastrais", href: "/relatorios", icon: <BarChart3 className={ICONE} /> },
-  { id: "atendimentos", label: "Atendimentos", href: "/atendimentos", icon: <HeartHandshake className={ICONE} /> },
-  { id: "atividades", label: "Atividades e turmas", href: "/atividades", icon: <CalendarCheck className={ICONE} />, papeis: ["admin", "recepcao", "educador"] },
+  { id: "relatorios", label: "Relatórios cadastrais", href: "/relatorios", icon: <BarChart3 className={ICONE} />, papeis: ["admin", "administrativo", "psicologo", "assistente_social"] },
+  { id: "atendimentos", label: "Atendimentos", href: "/atendimentos", icon: <HeartHandshake className={ICONE} />, papeis: ["psicologo", "assistente_social"] },
+  { id: "atividades", label: "Atividades e turmas", href: "/atividades", icon: <CalendarCheck className={ICONE} />, papeis: ["admin", "administrativo", "recepcao", "educador"] },
   { id: "usuarios", label: "Usuários e acessos", href: "/usuarios", icon: <UserCog className={ICONE} />, papeis: ["admin"] },
 ];
 

@@ -11,11 +11,12 @@ import {
 } from "../../src/supabase";
 
 const PAPEIS: { valor: Papel; rotulo: string; descricao: string }[] = [
-  { valor: "admin", rotulo: "Coordenação (administrador)", descricao: "Gerencia usuários e acessos, edita o cadastro e lê o registro social. Não vê o psicológico." },
-  { valor: "recepcao", rotulo: "Recepção", descricao: "Cria e edita cadastros. Não acessa atendimentos." },
-  { valor: "psicologo", rotulo: "Psicologia", descricao: "Registra e lê o atendimento psicológico. Consulta o cadastro." },
+  { valor: "admin", rotulo: "Coordenação (administrador)", descricao: "Gerencia usuários, turmas e catálogos. No cadastro vê só contato e endereço. Vê relatórios com totais. Não acessa atendimentos." },
+  { valor: "administrativo", rotulo: "Administrativo", descricao: "Igual à coordenação, mas sem gerenciar usuários: contato e endereço do cadastro, turmas, catálogos e relatórios com totais." },
+  { valor: "recepcao", rotulo: "Recepção", descricao: "Cria e edita cadastros e monta turmas. Não acessa atendimentos nem relatórios." },
+  { valor: "psicologo", rotulo: "Psicologia", descricao: "Registra e lê o atendimento psicológico; dos sociais vê só data, tipo e profissional. Edita o cadastro e vê relatórios." },
   { valor: "educador", rotulo: "Educação (educador)", descricao: "Vê só as próprias turmas: registra frequência, diário e fotos. Não acessa cadastro completo, atendimentos nem relatórios." },
-  { valor: "assistente_social", rotulo: "Serviço social", descricao: "Registra e lê o atendimento social. Consulta o cadastro." },
+  { valor: "assistente_social", rotulo: "Serviço social", descricao: "Registra e lê o atendimento social. Edita o cadastro e vê relatórios." },
 ];
 const ROTULO = Object.fromEntries(PAPEIS.map((p) => [p.valor, p.rotulo])) as Record<string, string>;
 const PAPEL_SUGERIDO: Record<string, Papel> = { "Recepção": "recepcao", "Administração": "admin", "Equipe técnica social": "assistente_social" };

@@ -1,12 +1,16 @@
 ﻿const CHAVE_SESSAO = "renascer.supabase.session";
 
-export type Papel = "admin" | "recepcao" | "psicologo" | "assistente_social" | "educador";
+export type Papel = "admin" | "administrativo" | "recepcao" | "psicologo" | "assistente_social" | "educador";
 export type AreaAtendimento = "social" | "psicologico";
-const PAPEIS_VALIDOS: string[] = ["admin", "recepcao", "psicologo", "assistente_social", "educador"];
-/** Perfis que somente consultam o cadastro (sem criar, editar ou inativar). */
-export const PAPEIS_SO_LEITURA_CADASTRO: string[] = ["psicologo", "assistente_social"];
-/** Perfis que abrem o módulo de atendimentos (a coordenação vê apenas a área social). */
-export const PAPEIS_ATENDIMENTOS: string[] = ["psicologo", "assistente_social", "admin"];
+const PAPEIS_VALIDOS: string[] = ["admin", "administrativo", "recepcao", "psicologo", "assistente_social", "educador"];
+/** Perfis que somente consultam o cadastro completo (hoje nenhum: quem vê o cadastro completo também edita). */
+export const PAPEIS_SO_LEITURA_CADASTRO: string[] = [];
+/** Coordenação e administrativo veem só identificação, contato e endereço (decisão do Instituto). */
+export const PAPEIS_CADASTRO_BASICO: string[] = ["admin", "administrativo"];
+/** Relatórios cadastrais (totais, sem nomes). A recepção não vê. */
+export const PAPEIS_RELATORIOS: string[] = ["admin", "administrativo", "psicologo", "assistente_social"];
+/** Perfis que abrem o módulo de atendimentos: só as profissionais de cada área. */
+export const PAPEIS_ATENDIMENTOS: string[] = ["psicologo", "assistente_social"];
 export const AREA_DO_PAPEL: Record<string, AreaAtendimento | undefined> = { psicologo: "psicologico", assistente_social: "social" };
 let configuracaoPromise;
 type LinhaSupabase = Record<string, any>;
@@ -199,21 +203,24 @@ export async function listarCadastrosParaExportar(filtros: FiltrosCadastro, toke
   return linhas.map((linha) => ({ name: linha.nome_completo, birthDate: linha.data_nascimento, school: linha.escola, neighborhood: linha.familia?.bairro, referralSource: linha.forma_entrada, priority: linha.situacao_prioritaria, status: linha.status }));
 }
 
-/** Dados enxutos para os relatórios, lidos em páginas de 1.000 (limite da API). */
+/** Dados sem nomes para os relatórios, entregues pelo banco só aos perfis autorizados. */
 export async function listarDadosRelatorio(token: string): Promise<any[]> {
-  const colunas = "id,data_nascimento,sexo,forma_entrada,motivo_encaminhamento,situacao_prioritaria,escola,data_entrada,familia_id,familia:familias(bairro)";
-  const tamanho = 1000;
-  const resultado: any[] = [];
-  for (let offset = 0; offset < 200000; offset += tamanho) {
-    const lote = await requisicaoSupabase<LinhaSupabase[]>(`/rest/v1/pessoas_atendidas?select=${encodeURIComponent(colunas)}&status=eq.ativo&order=id.asc&limit=${tamanho}&offset=${offset}`, { token });
-    if (!lote.length) break;
-    resultado.push(...lote.map((linha) => ({
-      id: linha.id, birthDate: linha.data_nascimento, sex: linha.sexo, referralSource: linha.forma_entrada, referralReason: linha.motivo_encaminhamento,
-      priority: linha.situacao_prioritaria, school: linha.escola, entryDate: linha.data_entrada, family_id: linha.familia_id, neighborhood: linha.familia?.bairro,
-    })));
-  }
-  return resultado;
+  const linhas = (await requisicaoSupabase<LinhaSupabase[]>("/rest/v1/rpc/dados_relatorio_cadastral", { token, metodo: "POST", corpo: {} })) || [];
+  return linhas.map((linha) => ({
+    id: linha.id, birthDate: linha.data_nascimento, sex: linha.sexo, referralSource: linha.forma_entrada, referralReason: linha.motivo_encaminhamento,
+    priority: linha.situacao_prioritaria, school: linha.escola, entryDate: linha.data_entrada, family_id: linha.familia_id, neighborhood: linha.bairro,
+  }));
 }
+
+export type ContatoCadastro = {
+  id: string; nome: string; data_nascimento: string; status: string; telefone?: string; whatsapp?: boolean; email?: string;
+  contato_emergencia_nome?: string; contato_emergencia_telefone?: string; contato_adicional_nome?: string; contato_adicional_telefone?: string; contato_adicional_vinculo?: string;
+  telefone_familia?: string; cep?: string; logradouro?: string; numero?: string; complemento?: string; endereco?: string; bairro?: string; municipio?: string; estado?: string; ponto_referencia?: string;
+  responsaveis: { nome: string; parentesco?: string; telefone?: string }[];
+};
+/** Coordenação e administrativo: identificação, contato e endereço, sem o restante do cadastro. */
+export const listarContatosCadastro = (busca: string, status: "ativo" | "inativo" | "todos", limite: number, offset: number, token: string) =>
+  requisicaoSupabase<{ total: number; itens: ContatoCadastro[] }>("/rest/v1/rpc/listar_contatos_cadastro", { token, metodo: "POST", corpo: { p_busca: busca, p_status: status, p_limite: limite, p_offset: offset } });
 
 export async function alterarStatusPessoa(id: string, status: "ativo" | "inativo", token: string): Promise<void> {
 	await requisicaoSupabase(`/rest/v1/pessoas_atendidas?id=eq.${encodeURIComponent(id)}`, {
@@ -504,6 +511,8 @@ export async function salvarPessoa(dados: Record<string, any>, token: string): P
 export type Encaminhamento = { id: string; destino: string; destino_outro?: string | null; data: string; situacao: "encaminhado" | "em_andamento" | "concluido" | "sem_retorno"; retorno?: string | null };
 export type Atendimento = {
   id: string; area: AreaAtendimento; data_hora: string; tipo?: string | null; profissional?: string | null; meu: boolean;
+  /** Atendimento de outra área: só data, tipo e profissional (sem conteúdo). */
+  restrito?: boolean;
   versao: number; total_versoes: number; atualizado_em: string; motivo?: string | null; relato?: string | null; combinados?: string | null;
   encaminhamentos: Encaminhamento[];
 };
@@ -569,35 +578,7 @@ export async function registrarEmissaoHistorico(pessoaId: string, area: AreaAten
   });
 }
 
-// Acessos temporários (somente coordenação)
-export type AcessoTemporario = { id: string; usuario_id: string; area: AreaAtendimento; valido_ate: string; revogado: boolean };
-
-export async function listarPerfisAcesso(token: string): Promise<{ user_id: string; nome: string; papel: string; ativo: boolean }[]> {
-  return requisicaoSupabase("/rest/v1/perfis_acesso?select=user_id,nome,papel,ativo&ativo=eq.true&order=nome.asc", { token });
-}
-
-export async function listarAcessosTemporarios(token: string): Promise<AcessoTemporario[]> {
-  return requisicaoSupabase("/rest/v1/acessos_temporarios?select=id,usuario_id,area,valido_ate,revogado&revogado=eq.false&valido_ate=gt." + encodeURIComponent(new Date().toISOString()) + "&order=valido_ate.asc", { token });
-}
-
-export async function concederAcessoTemporario(usuarioId: string, area: AreaAtendimento, dias: number, token: string): Promise<void> {
-  const validoAte = new Date(Date.now() + dias * 24 * 60 * 60 * 1000).toISOString();
-  await requisicaoSupabase("/rest/v1/acessos_temporarios", {
-    token, metodo: "POST", preferencia: "return=minimal", corpo: { usuario_id: usuarioId, area, valido_ate: validoAte },
-  });
-}
-
-export async function revogarAcessoTemporario(id: string, token: string): Promise<void> {
-  await requisicaoSupabase(`/rest/v1/acessos_temporarios?id=eq.${encodeURIComponent(id)}`, {
-    token, metodo: "PATCH", preferencia: "return=minimal", corpo: { revogado: true },
-  });
-}
-
-// ---------------------------------------------------------------------------
-// Gerenciamento de usuários (somente coordenação)
-// Criar conta e redefinir senha passam pelo backend, que guarda a chave administrativa.
-// ---------------------------------------------------------------------------
-
+// Usuários do sistema (somente coordenação)
 export type UsuarioSistema = { id: string; email: string; nome: string; papel: Papel | null; ativo: boolean; ultimoAcesso: string | null; criadoEm: string | null };
 export type SolicitacaoAcesso = { id: string; nome: string; email: string; area: string; criado_em: string };
 
@@ -641,9 +622,9 @@ export async function resolverSolicitacaoAcesso(id: string, status: "aprovada" |
 const BUCKET_ATIVIDADES = "atividades-privadas";
 export const DIAS_SEMANA = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
 /** Quem abre o módulo de atividades. */
-export const PAPEIS_ATIVIDADES: string[] = ["admin", "recepcao", "educador"];
+export const PAPEIS_ATIVIDADES: string[] = ["admin", "administrativo", "recepcao", "educador"];
 /** Quem monta turmas e participantes (o educador só registra frequência e diário). */
-export const PAPEIS_GESTAO_TURMAS: string[] = ["admin", "recepcao"];
+export const PAPEIS_GESTAO_TURMAS: string[] = ["admin", "administrativo", "recepcao"];
 
 export type Turma = {
   id: string; nome: string; atividade_id: string; atividade: string; dias_semana: number[];
@@ -687,6 +668,9 @@ export const salvarTurma = (d: DadosTurma, token: string) => rpc<string>("salvar
 
 export const atualizarParticipantes = (turmaId: string, adicionar: string[], remover: string[], motivo: string, token: string) =>
   rpc("atualizar_participantes_turma", { p_turma: turmaId, p_adicionar: adicionar, p_remover: remover, p_motivo: motivo }, token);
+/** Busca para montar turmas, sem depender de acesso ao cadastro completo. */
+export const buscarPessoasTurma = (termo: string, token: string) =>
+  rpc<{ id: string; nome_completo: string; data_nascimento: string; status: string }[]>("buscar_pessoas_turma", { p_termo: termo }, token);
 export const sugerirParticipantes = (turmaId: string, token: string) =>
   rpc<{ id: string; nome: string; data_nascimento: string }[]>("sugerir_participantes", { p_turma: turmaId }, token);
 export const participantesDaTurma = (turmaId: string, token: string) => rpc<ParticipanteTurma[]>("participantes_da_turma", { p_turma: turmaId }, token);
