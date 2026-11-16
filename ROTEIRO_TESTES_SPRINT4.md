@@ -4,7 +4,7 @@ Use apenas dados fictícios. Marque cada item e anote o que falhar (tela, perfil
 
 ## 0. Preparação
 
-- [ ] Migrations **012_atividades_turmas_frequencia.sql**, **013_catalogo_atividades.sql**, **014_catalogo_programas_beneficios.sql**, **015_validacoes_atividades.sql** e **016_ajustes_revisao.sql** aplicadas no SQL Editor (nessa ordem, depois da 011) e API reiniciada.
+- [ ] Migrations **012_atividades_turmas_frequencia.sql**, **013_catalogo_atividades.sql**, **014_catalogo_programas_beneficios.sql**, **015_validacoes_atividades.sql**, **016_ajustes_revisao.sql** e **017_perfis_respostas_instituto.sql** aplicadas no SQL Editor (nessa ordem, depois da 011) e API reiniciada.
 - [ ] Em **Usuários e acessos**, criar dois usuários com o perfil **Educação (educador)**: "Educador A" e "Educador B".
 - [ ] Ter ao menos 4 pessoas fictícias cadastradas, com a atividade **Oficina de Judô** marcada no cadastro em 3 delas.
 - [ ] Janelas anônimas: Coordenação, Recepção, Educador A e Educador B.
@@ -148,6 +148,37 @@ left join lateral (select autoriza_imagem from public.consentimentos_cadastro wh
 
 - [ ] Os três resultados batem com o que foi feito na tela, e a coluna `autoriza_imagem` da última consulta é sempre `true`.
 
+## 10. Perfis conforme as respostas do Instituto (migration 017)
+
+Crie também um usuário **Administrativo** em Usuários e acessos.
+
+- [ ] **Coordenação e Administrativo:** em Cadastros veem só nome, idade, telefone e endereço (botão "Ver contatos" mostra também responsáveis e contatos de emergência). Não há botão de editar, novo cadastro nem exportar.
+- [ ] **Coordenação e Administrativo:** o menu **não** mostra Atendimentos; abrir `/atendimentos` mostra "Seu perfil não acessa atendimentos".
+- [ ] **Coordenação e Administrativo:** veem Relatórios cadastrais e montam turmas (sugestões e "Adicionar outra pessoa" funcionam).
+- [ ] **Administrativo** não vê "Usuários e acessos".
+- [ ] **Recepção:** o menu **não** mostra Relatórios cadastrais; abrir `/relatorios` mostra o bloqueio. Cadastros continua completo.
+- [ ] **Psicologia e Serviço social:** editam o cadastro (botões de editar e inativar aparecem) e veem os relatórios.
+- [ ] **Psicologia:** no histórico de uma pessoa, os atendimentos sociais aparecem só com data, tipo e profissional e o aviso "Conteúdo restrito à área social". Sem relato e sem encaminhamentos.
+- [ ] **Serviço social:** não vê nenhum atendimento psicológico.
+- [ ] **Novo atendimento:** o formulário tem só Data, Hora, Tipo, Relato e Encaminhamentos. Salvar sem relato mostra "Escreva o relato do atendimento".
+- [ ] A seção "Acessos temporários" não aparece mais para ninguém.
+
+Console (logado como Coordenação), `allow pasting` e depois:
+
+```js
+(async () => {
+  const t = JSON.parse(sessionStorage.getItem("renascer.supabase.session")).access_token;
+  const h = { Authorization: "Bearer " + t, apikey: "server-managed", "Content-Type": "application/json" };
+  const api = (c) => fetch("/api/supabase/rest/v1/" + c, { headers: h }).then((r) => r.json());
+  console.log("cadastro completo ->", await api("pessoas_atendidas?select=id,condicoes_saude&limit=3"));
+  console.log("atendimentos ->", await api("atendimentos?select=id&limit=3"));
+  console.log("versões (relatos) ->", await api("atendimento_versoes?select=id&limit=3"));
+  console.log("encaminhamentos ->", await api("encaminhamentos?select=id&limit=3"));
+})();
+```
+
+- [ ] As quatro respostas vieram vazias `[]`.
+
 ## Resultado
 
 | Seção | OK | Falhou | Observações |
@@ -161,3 +192,4 @@ left join lateral (select autoriza_imagem from public.consentimentos_cadastro wh
 | 7. Relatório | | | |
 | 8. Burla | | | |
 | 9. Banco | | | |
+| 10. Perfis (017) | | | |
