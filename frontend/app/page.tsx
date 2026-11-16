@@ -2,13 +2,14 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { alterarStatusPessoa, anexarFoto, anexarTermoAssinado, baixarArquivoCadastro, definirAutorizacaoImagem, estatisticasCadastro, listarCadastrosPagina, listarCadastrosParaExportar, listarAtividades, listarNomesCatalogo, obterSessao, PAPEIS_SO_LEITURA_CADASTRO, sair, salvarPessoa, type FiltrosCadastro, TIPOS_FOTO, TIPOS_TERMO, validarArquivo } from "../src/supabase";
+import { alterarStatusPessoa, anexarFoto, anexarTermoAssinado, baixarArquivoCadastro, definirAutorizacaoImagem, estatisticasCadastro, listarCadastrosPagina, listarCadastrosParaExportar, listarAtividades, listarNomesCatalogo, obterSessao, PAPEIS_CADASTRO_BASICO, PAPEIS_SO_LEITURA_CADASTRO, sair, salvarPessoa, type FiltrosCadastro, TIPOS_FOTO, TIPOS_TERMO, validarArquivo } from "../src/supabase";
 import { imprimirTermo, TERMO_VERSAO } from "./termo-consentimento";
 import { AuthPanel } from "./auth-panel";
 import { BotaoIcone } from "./botao-icone";
 import { useDialogos } from "@/components/dialogos";
 import { ChevronLeft, ChevronRight, FileCheck2, FileText, Pencil, Printer, UserCheck, UserX } from "lucide-react";
 import { recordFormMarkup } from "./form-markup";
+import { ContatosCadastro } from "./contatos-cadastro";
 
 type Person = { id: string; name: string; birthDate?: string; school?: string; neighborhood?: string; priority?: string; family_id?: string; [field: string]: any };
 
@@ -90,7 +91,7 @@ async function imprimirFicha(person: any, token: string) {
   win.document.close();
 }
 
-export default function Home() {
+function CadastroCompleto() {
   const [session, setSession] = useState<any>(null);
   const { confirmar } = useDialogos();
   const [sessionChecked, setSessionChecked] = useState(false);
@@ -454,4 +455,16 @@ export default function Home() {
   </section>;
 }
 
-
+/** Coordenação e administrativo veem só contato e endereço; os demais perfis, o cadastro completo. */
+export default function Home() {
+  const [sessao, setSessao] = useState<any>(undefined);
+  useEffect(() => {
+    const ler = () => setSessao(obterSessao());
+    ler();
+    window.addEventListener("renascer:sessao", ler);
+    return () => window.removeEventListener("renascer:sessao", ler);
+  }, []);
+  if (sessao === undefined) return <main className="grid min-h-screen place-items-center bg-[#f7f5f2] text-sm text-[#817b89]">Carregando...</main>;
+  if (sessao?.access_token && PAPEIS_CADASTRO_BASICO.includes(sessao?.perfil?.papel)) return <ContatosCadastro token={sessao.access_token} />;
+  return <CadastroCompleto />;
+}
