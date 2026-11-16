@@ -4,12 +4,12 @@ import { useCallback, useEffect, useState } from "react";
 import { AuthPanel } from "../auth-panel";
 import { useDialogos } from "@/components/dialogos";
 import { BotaoIcone } from "../botao-icone";
-import { MessageSquarePlus, Pencil, Plus, ShieldOff, Trash2 } from "lucide-react";
+import { Lock, MessageSquarePlus, Pencil, Plus, Trash2 } from "lucide-react";
 import {
   AREA_DO_PAPEL, PAPEIS_ATENDIMENTOS, SITUACOES_ENCAMINHAMENTO, atualizarSituacaoEncaminhamento, buscarPessoasParaAtendimento,
-  concederAcessoTemporario, corrigirAtendimento, listarAcessosTemporarios, listarCatalogosAtendimento, listarHistoricoAtendimentos,
-  listarPerfisAcesso, obterSessao, registrarAtendimento, registrarEmissaoHistorico, revogarAcessoTemporario,
-  type AcessoTemporario, type AreaAtendimento, type Atendimento, type Encaminhamento,
+  corrigirAtendimento, listarCatalogosAtendimento, listarHistoricoAtendimentos,
+  obterSessao, registrarAtendimento, registrarEmissaoHistorico,
+  type AreaAtendimento, type Atendimento, type Encaminhamento,
 } from "../../src/supabase";
 
 type PessoaBusca = { id: string; nome_completo: string; data_nascimento: string; status: string };
@@ -18,7 +18,6 @@ type LinhaEncaminhamento = { destino_id: string; destino_outro: string; data: st
 type Formulario = { atendimentoId?: string; dataHora: string; tipoId: string; motivo: string; relato: string; combinados: string; encaminhamentos: LinhaEncaminhamento[] };
 
 const NOME_AREA: Record<AreaAtendimento, string> = { social: "Social", psicologico: "Psicológico" };
-const ROTULO_PAPEL: Record<string, string> = { admin: "Coordenação", psicologo: "Psicologia", assistente_social: "Serviço social" };
 const campo = "w-full rounded-xl border border-[#e8e3dc] bg-white px-3 py-1.5 text-sm";
 
 const agoraLocal = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
@@ -31,7 +30,7 @@ const formularioVazio = (): Formulario => ({ dataHora: agoraLocal(), tipoId: "",
 function imprimirHistorico(pessoa: PessoaBusca, area: AreaAtendimento, atendimentos: Atendimento[], destinatario: string, emissor: string, janela: Window) {
   const blocos = atendimentos.map((a) => `<section><h3>${escapar(formatarDataHora(a.data_hora))} · ${escapar(a.tipo || "Atendimento")}</h3>
     <p class="meta">Profissional: ${escapar(a.profissional || "—")} · versão ${a.versao}</p>
-    ${a.motivo ? `<p><strong>Motivo:</strong> ${escapar(a.motivo)}</p>` : ""}${a.relato ? `<p><strong>Relato e evolução:</strong><br>${escapar(a.relato).replace(/\n/g, "<br>")}</p>` : ""}
+    ${a.motivo ? `<p><strong>Motivo:</strong> ${escapar(a.motivo)}</p>` : ""}${a.relato ? `<p><strong>Relato:</strong><br>${escapar(a.relato).replace(/\n/g, "<br>")}</p>` : ""}
     ${a.combinados ? `<p><strong>Combinados:</strong> ${escapar(a.combinados)}</p>` : ""}
     ${a.encaminhamentos.length ? `<p><strong>Encaminhamentos:</strong> ${a.encaminhamentos.map((e) => `${escapar(e.destino)} (${formatarData(e.data)}, ${SITUACOES_ENCAMINHAMENTO[e.situacao]})`).join("; ")}</p>` : ""}</section>`).join("");
   janela.document.open();
@@ -93,7 +92,7 @@ export default function AtendimentosPage() {
 
   async function salvar() {
     if (!form || !pessoa || !area) return;
-    if (!form.motivo.trim() && !form.relato.trim()) { setErro("Preencha ao menos o motivo ou o relato do atendimento."); return; }
+    if (!form.relato.trim()) { setErro("Escreva o relato do atendimento."); return; }
     setSalvando(true); setErro("");
     try {
       if (form.atendimentoId) await corrigirAtendimento(form.atendimentoId, form, token);
@@ -133,8 +132,8 @@ export default function AtendimentosPage() {
 
   return <div className="px-5 py-8 md:px-12"><div className="mx-auto max-w-5xl">
     {cabecalho}
-    {!podeAbrir && <p className="mb-5 rounded-xl bg-[#f3eef9] p-4 text-sm text-[#4b3b73]">Seu perfil não acessa atendimentos. Você só verá registros de uma área se a coordenação liberar um acesso temporário.</p>}
-    {papel === "admin" && <p className="mb-5 rounded-xl bg-[#f3eef9] p-4 text-sm text-[#4b3b73]">Como coordenação, você visualiza somente os atendimentos sociais, em modo de leitura.</p>}
+    {!podeAbrir && <p className="mb-5 rounded-xl bg-[#f3eef9] p-4 text-sm text-[#4b3b73]">Seu perfil não acessa atendimentos. Os registros são vistos só pela profissional de cada área.</p>}
+    {papel === "psicologo" && <p className="mb-5 rounded-xl bg-[#f3eef9] p-4 text-sm text-[#4b3b73]">Dos atendimentos sociais você vê apenas data, tipo e profissional, sem o conteúdo.</p>}
     {erro && <p role="alert" className="mb-5 rounded-xl bg-red-50 p-4 text-sm text-red-800">{erro}</p>}
 
     <section aria-label="Buscar pessoa" className="rounded-2xl border border-[#eee9e2] bg-white p-5">
@@ -166,9 +165,7 @@ export default function AtendimentosPage() {
             </div>
             <label className="text-sm">Tipo<select value={form.tipoId} onChange={(e) => setForm({ ...form, tipoId: e.target.value })} className={campo}><option value="">Selecione</option>{catalogos.tipos.map((t) => <option key={t.id} value={t.id}>{t.nome}</option>)}</select></label>
           </>}
-          <label className="text-sm sm:col-span-2">Motivo ou demanda<input value={form.motivo} maxLength={300} onChange={(e) => setForm({ ...form, motivo: e.target.value })} className={campo} /></label>
-          <label className="text-sm sm:col-span-2">Relato e evolução<textarea value={form.relato} rows={6} onChange={(e) => setForm({ ...form, relato: e.target.value })} className={campo} /></label>
-          <label className="text-sm sm:col-span-2">Combinados e próximos passos<textarea value={form.combinados} rows={3} onChange={(e) => setForm({ ...form, combinados: e.target.value })} className={campo} /></label>
+          <label className="text-sm sm:col-span-2">Relato<textarea value={form.relato} rows={9} placeholder="Registre livremente o atendimento: demanda, o que foi feito, evolução e próximos passos." onChange={(e) => setForm({ ...form, relato: e.target.value })} className={campo} /></label>
         </div>
         {!form.atendimentoId && <div className="mt-5"><div className="flex items-center justify-between"><h4 className="text-sm font-semibold">Encaminhamentos</h4>
           <button type="button" onClick={() => setForm({ ...form, encaminhamentos: [...form.encaminhamentos, { destino_id: "", destino_outro: "", data: hoje() }] })} className="btn btn-secundario"><Plus size={15} />Adicionar encaminhamento</button></div>
@@ -192,10 +189,11 @@ export default function AtendimentosPage() {
       <div className="space-y-4">{historico.map((a) => <article key={a.id} className="rounded-2xl border border-[#eee9e2] bg-white p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-sm font-semibold">{formatarDataHora(a.data_hora)} · {a.tipo || "Atendimento"} <span className="ml-2 rounded-full bg-[#f3eef9] px-2 py-0.5 text-xs font-normal text-[#4b3b73]">{NOME_AREA[a.area]}</span></p>
-          <p className="text-xs text-gray-500">{a.profissional || "Profissional"} · versão {a.versao} de {a.total_versoes}</p>
+          <p className="text-xs text-gray-500">{a.profissional || "Profissional"}{a.restrito ? "" : ` · versão ${a.versao} de ${a.total_versoes}`}</p>
         </div>
+        {a.restrito && <p className="mt-3 flex items-center gap-2 text-sm text-gray-500"><Lock size={14} />Conteúdo restrito à área {a.area === "social" ? "social" : "psicológica"}.</p>}
         {a.motivo && <p className="mt-3 text-sm"><strong>Motivo:</strong> {a.motivo}</p>}
-        {a.relato && <p className="mt-2 whitespace-pre-wrap text-sm"><strong>Relato e evolução:</strong> {a.relato}</p>}
+        {a.relato && <p className="mt-2 whitespace-pre-wrap text-sm"><strong>Relato:</strong> {a.relato}</p>}
         {a.combinados && <p className="mt-2 text-sm"><strong>Combinados:</strong> {a.combinados}</p>}
         {a.encaminhamentos.length > 0 && <div className="mt-3 border-t border-[#f0ede8] pt-3"><p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Encaminhamentos</p>
           {a.encaminhamentos.map((e) => <div key={e.id} className="mt-2 flex flex-wrap items-center gap-3 text-sm">
@@ -205,42 +203,10 @@ export default function AtendimentosPage() {
             {e.retorno && <span className="text-gray-600">Retorno: {e.retorno}</span>}
             {a.meu && <BotaoIcone rotulo="Anotar retorno" icone={<MessageSquarePlus size={16} />} aoClicar={async () => { const retorno = await perguntar({ titulo: "Retorno do encaminhamento", mensagem: "Anote o retorno recebido do serviço para onde a pessoa foi encaminhada.", rotulo: "Retorno", valorInicial: e.retorno || "" }); if (retorno !== null) void mudarSituacao(e, e.situacao, retorno); }} />}
           </div>)}</div>}
-        {a.meu && !form && <div className="mt-3 flex justify-end"><BotaoIcone rotulo="Corrigir (nova versão)" icone={<Pencil size={16} />} aoClicar={() => setForm({ atendimentoId: a.id, dataHora: a.data_hora, tipoId: "", motivo: a.motivo || "", relato: a.relato || "", combinados: a.combinados || "", encaminhamentos: [] })} /></div>}
+        {a.meu && !a.restrito && !form && <div className="mt-3 flex justify-end"><BotaoIcone rotulo="Corrigir (nova versão)" icone={<Pencil size={16} />} aoClicar={() => setForm({ atendimentoId: a.id, dataHora: a.data_hora, tipoId: "", motivo: a.motivo || "", relato: a.relato || "", combinados: a.combinados || "", encaminhamentos: [] })} /></div>}
       </article>)}</div>
     </section>}
 
-    {papel === "admin" && <AcessosTemporarios token={token} meuId={sessao?.user?.id} onErro={setErro} />}
   </div></div>;
 }
 
-function AcessosTemporarios({ token, meuId, onErro }: { token: string; meuId?: string; onErro: (mensagem: string) => void }) {
-  const [perfis, setPerfis] = useState<{ user_id: string; nome: string; papel: string }[]>([]);
-  const [acessos, setAcessos] = useState<AcessoTemporario[]>([]);
-  const [usuario, setUsuario] = useState("");
-  const [areaEscolhida, setAreaEscolhida] = useState<AreaAtendimento>("social");
-  const [dias, setDias] = useState(7);
-
-  const recarregar = useCallback(async () => {
-    try { setAcessos(await listarAcessosTemporarios(token)); } catch (e) { onErro((e as Error).message); }
-  }, [token, onErro]);
-  useEffect(() => {
-    listarPerfisAcesso(token).then(setPerfis).catch((e: Error) => onErro(e.message));
-    void recarregar();
-  }, [token, onErro, recarregar]);
-
-  const nome = (id: string) => perfis.find((p) => p.user_id === id)?.nome || "Usuário";
-
-  return <section aria-label="Acessos temporários" className="mt-10 rounded-2xl border border-[#eee9e2] bg-white p-5">
-    <h2 className="text-lg font-semibold">Acessos temporários</h2>
-    <p className="mt-1 text-sm text-gray-500">Para ausências (férias, licença): libera a leitura de uma área por um período. O acesso termina sozinho e pode ser revogado.</p>
-    <div className="mt-4 grid gap-3 sm:grid-cols-[1fr_160px_110px_auto]">
-      <select aria-label="Usuário" value={usuario} onChange={(e) => setUsuario(e.target.value)} className={campo}><option value="">Escolha o usuário</option>{perfis.filter((p) => p.user_id !== meuId).map((p) => <option key={p.user_id} value={p.user_id}>{p.nome} ({ROTULO_PAPEL[p.papel] || p.papel})</option>)}</select>
-      <select aria-label="Área" value={areaEscolhida} onChange={(e) => setAreaEscolhida(e.target.value as AreaAtendimento)} className={campo}><option value="social">Social</option><option value="psicologico">Psicológico</option></select>
-      <input aria-label="Dias de validade" type="number" min={1} max={60} value={dias} onChange={(e) => setDias(Math.min(60, Math.max(1, Number(e.target.value) || 1)))} className={campo} />
-      <button disabled={!usuario} onClick={async () => { try { await concederAcessoTemporario(usuario, areaEscolhida, dias, token); setUsuario(""); await recarregar(); } catch (e) { onErro((e as Error).message); } }} className="btn btn-primario">Liberar</button>
-    </div>
-    {acessos.length > 0 && <ul className="mt-4 divide-y divide-[#f0ede8] text-sm">{acessos.map((a) => <li key={a.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
-      <span>{nome(a.usuario_id)} · {NOME_AREA[a.area]} · até {formatarData(a.valido_ate)}</span>
-      <BotaoIcone rotulo="Revogar acesso" icone={<ShieldOff size={16} />} tom="perigo" aoClicar={async () => { try { await revogarAcessoTemporario(a.id, token); await recarregar(); } catch (e) { onErro((e as Error).message); } }} /></li>)}</ul>}
-  </section>;
-}
