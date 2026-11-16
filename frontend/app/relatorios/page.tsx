@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { AuthPanel } from "../auth-panel";
-import { listarDadosRelatorio, obterSessao } from "../../src/supabase";
+import { listarDadosRelatorio, obterSessao, PAPEIS_RELATORIOS } from "../../src/supabase";
 
 type Pessoa = { id: string; name: string; birthDate?: string; sex?: string; referralSource?: string; referralReason?: string; priority?: string; school?: string; neighborhood?: string; entryDate?: string; family_id?: string; [key: string]: any };
 type Linha = [string, number];
@@ -101,7 +101,7 @@ export default function RelatoriosPage() {
 
   useEffect(() => { setSessao(obterSessao()); setSessaoVerificada(true); }, []);
   useEffect(() => {
-    if (!sessao?.access_token) return;
+    if (!sessao?.access_token || !PAPEIS_RELATORIOS.includes(sessao?.perfil?.papel)) return;
     let cancelado = false;
     setCarregando(true);
     listarDadosRelatorio(sessao.access_token)
@@ -144,6 +144,8 @@ export default function RelatoriosPage() {
 
   if (!sessaoVerificada) return <main className="grid min-h-screen place-items-center bg-[#f7f5f2] text-sm text-[#817b89]">Carregando...</main>;
   if (!sessao?.access_token) return <AuthPanel onLogin={() => setSessao(obterSessao())} />;
+  if (!PAPEIS_RELATORIOS.includes(sessao?.perfil?.papel)) return <div className="px-5 py-8 md:px-12"><div className="mx-auto max-w-4xl"><h1 className="text-3xl font-semibold">Relatórios cadastrais</h1>
+    <p role="alert" className="mt-6 rounded-xl bg-white p-6 text-sm text-gray-600">Seu perfil não acessa os relatórios cadastrais.</p></div></div>;
 
   const filtrosAplicados = descreverFiltros(filtros);
   const secoesSelecionadas = secoes.filter(secao => !ocultas.has(secao.id));
