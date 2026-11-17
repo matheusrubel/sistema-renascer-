@@ -736,3 +736,47 @@ export async function listarNomesCatalogo(tipo: "programas" | "beneficios", toke
   const nomes = linhas.map((l) => l.nome);
   return tipo === "beneficios" ? [...nomes.filter((n) => n !== "Outro benefício"), ...nomes.filter((n) => n === "Outro benefício")] : nomes;
 }
+
+// ---------------------------------------------------------------------------
+// Estoque, doações recebidas e bazar (migration 018)
+// ---------------------------------------------------------------------------
+export const PAPEIS_ESTOQUE: string[] = ["admin", "administrativo", "recepcao"];
+export const PAPEIS_GESTAO_ESTOQUE: string[] = ["admin", "administrativo"];
+export const UNIDADES_ESTOQUE = ["unidade", "kg", "g", "litro", "ml", "pacote", "caixa", "fardo", "lata", "par", "peça"] as const;
+export const ORIGENS_ESTOQUE: Record<string, string> = { pessoa: "Pessoa física", empresa: "Empresa", campanha: "Campanha", compra: "Compra", outro: "Outro" };
+export const TIPOS_DESTINO: Record<string, string> = { consumo_interno: "Consumo interno", familia: "Doação a família", bazar: "Bazar / venda", descarte: "Descarte", outro: "Outro" };
+
+export type LoteEstoque = { id: string; validade: string | null; saldo: number; entrada: string };
+export type ItemEstoque = {
+  id: string; nome: string; categoria_id: string; categoria: string; unidade: string; perecivel: boolean; estoque_minimo: number | null; ativo: boolean;
+  saldo: number; proxima_validade: string | null; vencido: number; a_vencer: number; lotes: LoteEstoque[];
+};
+export type SaldosEstoque = { dias_alerta: number; hoje: string; itens: ItemEstoque[] };
+export type CategoriaEstoque = { id: string; nome: string; ativo: boolean };
+export type DestinoEstoque = { id: string; nome: string; tipo: string; ativo: boolean };
+export type MovimentoEstoque = {
+  id: string; data: string; tipo: "entrada" | "saida" | "ajuste"; quantidade: number; item: string; item_id: string; unidade: string; categoria: string;
+  validade: string | null; origem_tipo: string | null; doador: string | null; destino: string | null; destino_tipo: string | null; pessoa: string | null;
+  valor: number | null; motivo: string | null; observacao: string | null; registrado_por: string | null; criado_em: string;
+};
+
+export const estoqueSaldos = (token: string) => rpc<SaldosEstoque>("estoque_saldos", {}, token);
+export const listarCategoriasEstoque = (token: string) =>
+  requisicaoSupabase<CategoriaEstoque[]>("/rest/v1/estoque_categorias?select=id,nome,ativo&order=nome.asc", { token });
+export const listarDestinosEstoque = (token: string) =>
+  requisicaoSupabase<DestinoEstoque[]>("/rest/v1/estoque_destinos?select=id,nome,tipo,ativo&order=nome.asc", { token });
+export const salvarCategoriaEstoque = (id: string | null, nome: string, ativo: boolean, token: string) =>
+  rpc<string>("salvar_estoque_categoria", { p_id: id, p_nome: nome, p_ativo: ativo }, token);
+export const salvarItemEstoque = (d: { id?: string | null; nome: string; categoriaId: string; unidade: string; perecivel: boolean; minimo: number | null; ativo: boolean }, token: string) =>
+  rpc<string>("salvar_estoque_item", { p_id: d.id ?? null, p_nome: d.nome, p_categoria: d.categoriaId, p_unidade: d.unidade, p_perecivel: d.perecivel, p_minimo: d.minimo, p_ativo: d.ativo }, token);
+export const salvarDestinoEstoque = (id: string | null, nome: string, tipo: string, ativo: boolean, token: string) =>
+  rpc<string>("salvar_estoque_destino", { p_id: id, p_nome: nome, p_tipo: tipo, p_ativo: ativo }, token);
+export const definirAlertaEstoque = (dias: number, token: string) => rpc("definir_alerta_estoque", { p_dias: dias }, token);
+export const registrarEntradaEstoque = (d: { itemId: string; quantidade: number; validade: string | null; data: string; origem: string; doador: string; observacao: string }, token: string) =>
+  rpc<string>("registrar_entrada_estoque", { p_item: d.itemId, p_quantidade: d.quantidade, p_validade: d.validade || null, p_data: d.data || null, p_origem_tipo: d.origem, p_doador: d.doador, p_observacao: d.observacao }, token);
+export const registrarSaidaEstoque = (d: { itemId: string; quantidade: number; destinoId: string; data: string; loteId: string | null; pessoaId: string | null; valor: number | null; motivo: string; observacao: string }, token: string) =>
+  rpc<number>("registrar_saida_estoque", { p_item: d.itemId, p_quantidade: d.quantidade, p_destino: d.destinoId, p_data: d.data || null, p_lote: d.loteId, p_pessoa: d.pessoaId, p_valor: d.valor, p_motivo: d.motivo, p_observacao: d.observacao }, token);
+export const ajustarLoteEstoque = (loteId: string, contado: number, justificativa: string, token: string) =>
+  rpc<number>("ajustar_lote_estoque", { p_lote: loteId, p_contado: contado, p_justificativa: justificativa }, token);
+export const movimentacoesEstoque = (f: { de?: string; ate?: string; itemId?: string; tipo?: string; destinoId?: string }, token: string) =>
+  rpc<MovimentoEstoque[]>("estoque_movimentacoes", { p_de: f.de || null, p_ate: f.ate || null, p_item: f.itemId || null, p_tipo: f.tipo || null, p_destino: f.destinoId || null, p_pessoa: null }, token);

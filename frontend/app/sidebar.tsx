@@ -3,11 +3,11 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Dica } from "@/components/ui/dica";
-import { BarChart3, CalendarCheck, ChevronUp, HeartHandshake, KeyRound, LogOut, Pin, PinOff, UserCog, Users } from "lucide-react";
+import { BarChart3, CalendarCheck, Package, ChevronUp, HeartHandshake, KeyRound, LogOut, Pin, PinOff, UserCog, Users } from "lucide-react";
 import { Sidebar as BarraLateral, SidebarBody, SidebarLabel, SidebarLink, useSidebar } from "@/components/ui/sidebar";
 import { obterSessao, sair } from "../src/supabase";
 
-export type ItemMenu = "cadastros" | "relatorios" | "atendimentos" | "atividades" | "usuarios";
+export type ItemMenu = "cadastros" | "relatorios" | "atendimentos" | "atividades" | "estoque" | "usuarios";
 
 const ROTULO_PAPEL: Record<string, string> = {
   admin: "Coordenação", recepcao: "Recepção", psicologo: "Psicologia", assistente_social: "Serviço social", educador: "Educação",
@@ -20,6 +20,7 @@ const ITENS: { id: ItemMenu; label: string; href: string; icon: React.ReactNode;
   { id: "relatorios", label: "Relatórios cadastrais", href: "/relatorios", icon: <BarChart3 className={ICONE} />, papeis: ["admin", "administrativo", "psicologo", "assistente_social"] },
   { id: "atendimentos", label: "Atendimentos", href: "/atendimentos", icon: <HeartHandshake className={ICONE} />, papeis: ["psicologo", "assistente_social"] },
   { id: "atividades", label: "Atividades e turmas", href: "/atividades", icon: <CalendarCheck className={ICONE} />, papeis: ["admin", "administrativo", "recepcao", "educador"] },
+  { id: "estoque", label: "Estoque e doações", href: "/estoque", icon: <Package className={ICONE} />, papeis: ["admin", "administrativo", "recepcao"] },
   { id: "usuarios", label: "Usuários e acessos", href: "/usuarios", icon: <UserCog className={ICONE} />, papeis: ["admin"] },
 ];
 
