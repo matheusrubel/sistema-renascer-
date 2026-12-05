@@ -10,6 +10,7 @@ import { useDialogos } from "@/components/dialogos";
 import { ChevronLeft, ChevronRight, FileCheck2, FileText, Pencil, Printer, UserCheck, UserX } from "lucide-react";
 import { recordFormMarkup } from "./form-markup";
 import { ContatosCadastro } from "./contatos-cadastro";
+import { AVISO_LGPD, baixarXlsx } from "../src/exportacao";
 
 type Person = { id: string; name: string; birthDate?: string; school?: string; neighborhood?: string; priority?: string; family_id?: string; [field: string]: any };
 
@@ -369,25 +370,29 @@ function CadastroCompleto() {
     }
   }
 
-  async function exportarCsv() {
-    setExportando(true);
-    let linhas: any[];
-    try { linhas = await listarCadastrosParaExportar(filtros, session.access_token); }
-    catch (e) { setError(`Não foi possível exportar: ${(e as Error).message}`); setExportando(false); return; }
-    const colunas = [["Nome", "name"], ["Nascimento", "birthDate"], ["Escola", "school"], ["Bairro", "neighborhood"], ["Forma de entrada", "referralSource"], ["Prioridade", "priority"], ["Status", "status"]] as const;
-    const celula = (valor: unknown) => {
-      let texto = String(valor ?? "");
-      if (/^[\s]*[=+@-]/.test(texto)) texto = `'${texto}`;
-      return `"${texto.replaceAll('"', '""')}"`;
-    };
-    const csv = [colunas.map(([rotulo]) => celula(rotulo)).join(";"), ...linhas.map((person) => colunas.map(([, campo]) => celula(person[campo])).join(";"))].join("\r\n");
-    const url = URL.createObjectURL(new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "cadastros-renascer.csv";
-    link.click();
-    URL.revokeObjectURL(url);
-    setExportando(false);
+  /** Excel só com as colunas mínimas da listagem (sem documentos, saúde, renda ou contatos) e com o aviso de LGPD. */
+  async function exportarExcel() {
+    setExportando(true); setError("");
+    try {
+      const linhas = await listarCadastrosParaExportar(filtros, session.access_token);
+      const filtrosTexto = [
+        `Situação: ${filtros.status === "ativo" ? "ativos" : filtros.status === "inativo" ? "inativos" : "todos"}`,
+        ...(filtros.busca ? [`Busca: ${filtros.busca}`] : []),
+        ...(filtros.faixa !== "all" ? [`Idade: ${{ child: "até 11 anos", teen: "12 a 17 anos", adult: "18 anos ou mais" }[filtros.faixa]}`] : []),
+        ...(filtros.prioridade !== "all" ? [`Acompanhamento: ${filtros.prioridade === "priority" ? "prioritário" : "regular"}`] : []),
+      ];
+      await baixarXlsx("cadastros-renascer", [{
+        nome: "Cadastros",
+        colunas: [
+          { titulo: "Nome", chave: "name", largura: 36 }, { titulo: "Nascimento", chave: "birthDate", tipo: "data", largura: 12 }, { titulo: "Escola", chave: "school", largura: 28 },
+          { titulo: "Bairro", chave: "neighborhood", largura: 22 }, { titulo: "Forma de entrada", chave: "referralSource", largura: 22 },
+          { titulo: "Acompanhamento prioritário", chave: "prioritario", largura: 14 }, { titulo: "Situação do cadastro", chave: "situacao", largura: 12 },
+        ],
+        // A situação prioritária é texto livre (pode trazer dado sensível): na planilha vai só "Sim/Não".
+        linhas: linhas.map((p) => ({ ...p, prioritario: p.priority?.trim() ? "Sim" : "Não", situacao: p.status === "inativo" ? "Inativo" : "Ativo" })),
+      }], { titulo: "Instituto de Ação Social Renascer · Cadastros", filtros: filtrosTexto, aviso: AVISO_LGPD });
+    } catch (e) { setError(`Não foi possível exportar: ${(e as Error).message}`); }
+    finally { setExportando(false); }
   }
 
   if (!sessionChecked) return <main className="grid min-h-screen place-items-center bg-[#f7f5f2] text-sm text-[#817b89]">Carregando...</main>;
@@ -412,7 +417,7 @@ function CadastroCompleto() {
         <option value="all">Todas as prioridades</option><option value="priority">Prioritária</option><option value="regular">Acompanhamento</option>
       </select>
       <span className="self-center text-sm text-gray-500">{total} {total === 1 ? "cadastro" : "cadastros"}</span>
-      <button onClick={() => void exportarCsv()} disabled={!total || exportando} className="btn btn-secundario">{exportando ? "Exportando…" : "Exportar CSV"}</button>
+      <button onClick={() => void exportarExcel()} disabled={!total || exportando} className="btn btn-secundario">{exportando ? "Exportando…" : "Exportar Excel"}</button>
     </div>
     <div className="mt-4 overflow-x-auto rounded-2xl border border-[#eee9e2] bg-white">
       <table className="w-full min-w-[850px] text-left text-sm">

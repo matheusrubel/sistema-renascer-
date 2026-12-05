@@ -4,8 +4,10 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { AuthPanel } from "../auth-panel";
 import { listarDadosRelatorio, obterSessao, PAPEIS_RELATORIOS } from "../../src/supabase";
+import { baixarXlsx, mascararContagem, MENOS_DE_3, NOTA_MENOS_DE_3 } from "../../src/exportacao";
 
-type Pessoa = { id: string; name: string; birthDate?: string; sex?: string; referralSource?: string; referralReason?: string; priority?: string; school?: string; neighborhood?: string; entryDate?: string; family_id?: string; [key: string]: any };
+/** Linha anônima do relatório (sem id, nome nem nascimento): idade em anos e família como código opaco. */
+type Pessoa = { age?: number | null; sex?: string; referralSource?: string; referralReason?: string; priority?: string; school?: string; neighborhood?: string; entryDate?: string; family?: string; [key: string]: any };
 type Linha = [string, number];
 type Secao = { id: string; titulo: string; linhas: Linha[] };
 type Filtros = { desde: string; ate: string; faixa: string; sexo: string; territorio: string; escola: string; origem: string; prioridade: string };
@@ -16,19 +18,8 @@ const FILTROS_VAZIOS: Filtros = { desde: "", ate: "", faixa: "", sexo: "", terri
 const FAIXAS = ["0 a 5 anos", "6 a 11 anos", "12 a 17 anos", "18 anos ou mais", "Sem data de nascimento"];
 const SEXOS = ["Feminino", "Masculino", "Outro", NAO_INFORMADO];
 
-function idade(data?: string): number | null {
-  if (!data) return null;
-  const nascimento = new Date(`${data}T12:00:00`);
-  if (Number.isNaN(nascimento.getTime())) return null;
-  const hoje = new Date();
-  let anos = hoje.getFullYear() - nascimento.getFullYear();
-  if (hoje.getMonth() < nascimento.getMonth() || (hoje.getMonth() === nascimento.getMonth() && hoje.getDate() < nascimento.getDate())) anos--;
-  return anos < 0 ? null : anos;
-}
-
-function faixaEtaria(data?: string): string {
-  const anos = idade(data);
-  if (anos === null) return "Sem data de nascimento";
+function faixaEtaria(anos?: number | null): string {
+  if (anos === null || anos === undefined || anos < 0) return "Sem data de nascimento";
   if (anos <= 5) return "0 a 5 anos";
   if (anos <= 11) return "6 a 11 anos";
   if (anos <= 17) return "12 a 17 anos";
@@ -39,7 +30,7 @@ const chave = (valor: string) => valor.trim().toLocaleLowerCase("pt-BR");
 const texto = (valor: unknown, padrao = NAO_INFORMADO) => String(valor ?? "").trim() || padrao;
 
 const extratores: Record<string, (pessoa: Pessoa) => string> = {
-  faixa: pessoa => faixaEtaria(pessoa.birthDate),
+  faixa: pessoa => faixaEtaria(pessoa.age),
   sexo: pessoa => texto(pessoa.sex),
   territorio: pessoa => texto(pessoa.neighborhood),
   escola: pessoa => texto(pessoa.school),
@@ -71,23 +62,13 @@ function descreverFiltros(filtros: Filtros): string[] {
   return rotulos.filter(([campo]) => filtros[campo]).map(([campo, rotulo]) => `${rotulo}: ${filtros[campo]}`);
 }
 
-function celula(valor: unknown): string {
-  let conteudo = String(valor ?? "");
-  if (/^[\s]*[=+@-]/.test(conteudo)) conteudo = `'${conteudo}`;
-  return `"${conteudo.replaceAll('"', '""')}"`;
-}
-
-function exportarCsv(secoes: Secao[], filtros: string[]) {
-  const linhas: unknown[][] = [["Relatório", "Indicador", "Quantidade"]];
-  if (filtros.length) filtros.forEach(filtro => linhas.push(["Filtro aplicado", filtro, ""]));
-  for (const secao of secoes) for (const [rotulo, quantidade] of secao.linhas) linhas.push([secao.titulo, rotulo, quantidade]);
-  const csv = linhas.map(linha => linha.map(celula).join(";")).join("\r\n");
-  const url = URL.createObjectURL(new Blob(["﻿", csv], { type: "text/csv;charset=utf-8" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = "relatorio-cadastros-renascer.csv";
-  link.click();
-  URL.revokeObjectURL(url);
+/** Excel com a regra de "menos de 3" aplicada (grupos de 1 ou 2 pessoas não mostram a quantidade). */
+async function exportarExcel(secoes: Secao[], filtros: string[]) {
+  await baixarXlsx("relatorio-cadastros-renascer", [{
+    nome: "Relatório",
+    colunas: [{ titulo: "Relatório", chave: "relatorio", largura: 30 }, { titulo: "Indicador", chave: "indicador", largura: 40 }, { titulo: "Quantidade", chave: "quantidade", tipo: "numero", largura: 14 }],
+    linhas: secoes.flatMap(secao => secao.linhas.map(([rotulo, quantidade]) => ({ relatorio: secao.titulo, indicador: rotulo, quantidade: mascararContagem(quantidade) }))),
+  }], { titulo: "Instituto de Ação Social Renascer · Relatórios cadastrais", filtros: filtros.length ? filtros : ["Sem filtros: todos os cadastros ativos"], aviso: NOTA_MENOS_DE_3 });
 }
 
 export default function RelatoriosPage() {
@@ -129,7 +110,7 @@ export default function RelatoriosPage() {
 
   const secoes: Secao[] = useMemo(() => {
     const prioritarios = filtradas.filter(pessoa => Boolean(pessoa.priority?.trim())).length;
-    const familias = new Set(filtradas.map(pessoa => pessoa.family_id || pessoa.id)).size;
+    const familias = new Set(filtradas.map(pessoa => pessoa.family)).size;
     return [
       { id: "resumo", titulo: "Resumo", linhas: [["Cadastros ativos", filtradas.length], ["Famílias acompanhadas", familias], ["Acompanhamentos prioritários", prioritarios]] },
       { id: "faixa", titulo: "Faixa etária", linhas: agrupar(filtradas, "faixa", FAIXAS) },
@@ -158,7 +139,7 @@ export default function RelatoriosPage() {
     <div className="mx-auto max-w-6xl">
       <header className="mb-8 flex flex-wrap items-center justify-between gap-4 border-b border-[#e8e3dc] pb-5">
         <div><h1 className="mt-3 text-3xl font-semibold">Relatórios cadastrais</h1><p className="mt-2 text-sm text-gray-500">Resumo agregado dos cadastros ativos. Não exibe informações individuais de saúde ou atendimento.</p></div>
-        <div className="flex flex-wrap gap-3 print:hidden"><button onClick={() => exportarCsv(secoesSelecionadas, filtrosAplicados)} disabled={carregando || !secoesSelecionadas.length} className="btn btn-secundario">Exportar CSV</button><button onClick={() => window.print()} className="btn btn-primario">Imprimir</button></div>
+        <div className="flex flex-wrap gap-3 print:hidden"><button onClick={() => { setErro(""); exportarExcel(secoesSelecionadas, filtrosAplicados).catch((e: Error) => setErro(e.message || "Não foi possível gerar a planilha.")); }} disabled={carregando || !secoesSelecionadas.length} className="btn btn-secundario">Exportar Excel</button><button onClick={() => window.print()} className="btn btn-primario">Imprimir</button></div>
       </header>
       {erro && <p role="alert" className="mb-5 rounded-xl bg-red-50 p-4 text-sm text-red-800">{erro}</p>}
       {carregando && <p role="status" className="mb-5 text-sm text-gray-500">Carregando dados…</p>}
@@ -180,19 +161,23 @@ export default function RelatoriosPage() {
         </fieldset>
       </section>
 
-      {filtrosAplicados.length > 0 && <p className="mb-4 text-sm text-gray-600">Filtros aplicados: {filtrosAplicados.join(" · ")}. Mostrando {filtradas.length} de {pessoas.length} cadastros ativos.</p>}
+      {filtrosAplicados.length > 0 && <p className="mb-4 text-sm text-gray-600">Filtros aplicados: {filtrosAplicados.join(" · ")}. Mostrando {mascararContagem(filtradas.length)} de {mascararContagem(pessoas.length)} cadastros ativos.</p>}
 
       {!ocultas.has("resumo") && <section className="form-grade sm:grid-cols-2 lg:grid-cols-3">
-        {resumo.map(([rotulo, valor]) => <article key={rotulo} className="rounded-2xl border border-[#eee9e2] bg-white p-6"><p className="text-sm text-gray-500">{rotulo}</p><p className="mt-3 text-3xl font-semibold">{valor}</p></article>)}
+        {resumo.map(([rotulo, valor]) => <article key={rotulo} className="rounded-2xl border border-[#eee9e2] bg-white p-6"><p className="text-sm text-gray-500">{rotulo}</p><p className="mt-3 text-3xl font-semibold">{mascararContagem(valor)}</p></article>)}
       </section>}
       <section className="mt-6 grid gap-6 lg:grid-cols-2">
         {secoesSelecionadas.filter(secao => secao.id !== "resumo").map(secao => <RelatorioTabela key={secao.id} titulo={secao.titulo} linhas={secao.linhas} total={filtradas.length} />)}
       </section>
       {!carregando && !filtradas.length && <p className="mt-6 rounded-xl bg-white p-6 text-center text-sm text-gray-500">Nenhum cadastro corresponde aos filtros.</p>}
-      <p className="mt-8 text-xs leading-5 text-gray-500">Os números consideram os cadastros ativos disponíveis para seu perfil de acesso. Situação prioritária e motivo de encaminhamento são campos de texto livre: grafias diferentes aparecem em linhas separadas. Confirme os critérios institucionais antes de usar estes totais em prestação de contas.</p>
+      <p className="mt-8 text-xs leading-5 text-gray-500">Os números consideram os cadastros ativos disponíveis para seu perfil de acesso. Situação prioritária e motivo de encaminhamento são campos de texto livre: grafias diferentes aparecem em linhas separadas. Confirme os critérios institucionais antes de usar estes totais em prestação de contas. {NOTA_MENOS_DE_3}</p>
     </div></div>;
 }
 
 function RelatorioTabela({ titulo, linhas, total }: { titulo: string; linhas: Linha[]; total: number }) {
-  return <article className="rounded-2xl border border-[#eee9e2] bg-white p-6 print:break-inside-avoid"><h2 className="text-lg font-semibold">{titulo}</h2><div className="mt-5 space-y-4">{linhas.length ? linhas.map(([nome, quantidade]) => <div key={nome}><div className="mb-1 flex justify-between gap-4 text-sm"><span>{nome}</span><span className="font-medium">{quantidade}</span></div><div className="h-2 overflow-hidden rounded-full bg-[#f0ede8]"><div className="h-full rounded-full bg-[#8b6f48]" style={{ width: `${total ? quantidade / total * 100 : 0}%` }} /></div></div>) : <p className="text-sm text-gray-500">Sem dados.</p>}</div></article>;
+  return <article className="rounded-2xl border border-[#eee9e2] bg-white p-6 print:break-inside-avoid"><h2 className="text-lg font-semibold">{titulo}</h2><div className="mt-5 space-y-4">{linhas.length ? linhas.map(([nome, quantidade]) => {
+    const exibido = mascararContagem(quantidade);
+    return <div key={nome}><div className="mb-1 flex justify-between gap-4 text-sm"><span>{nome}</span><span className={exibido === MENOS_DE_3 ? "text-gray-500" : "font-medium"}>{exibido}</span></div>
+      {exibido !== MENOS_DE_3 && <div className="h-2 overflow-hidden rounded-full bg-[#f0ede8]"><div className="h-full rounded-full bg-[#8b6f48]" style={{ width: `${total ? quantidade / total * 100 : 0}%` }} /></div>}</div>;
+  }) : <p className="text-sm text-gray-500">Sem dados.</p>}</div></article>;
 }

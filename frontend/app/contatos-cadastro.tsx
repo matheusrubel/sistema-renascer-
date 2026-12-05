@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ChevronLeft, ChevronRight, Eye } from "lucide-react";
+import { ChevronLeft, ChevronRight, Eye, FileSpreadsheet } from "lucide-react";
 import { BotaoIcone } from "./botao-icone";
 import { listarContatosCadastro, type ContatoCadastro } from "../src/supabase";
+import { AVISO_LGPD, baixarXlsx } from "../src/exportacao";
 
 const POR_PAGINA = 20;
 const dataBR = (valor?: string) => (valor ? new Date(`${valor.slice(0, 10)}T12:00:00`).toLocaleDateString("pt-BR") : "—");
@@ -31,6 +32,7 @@ export function ContatosCadastro({ token }: { token: string }) {
   const [carregando, setCarregando] = useState(false);
   const [erro, setErro] = useState("");
   const [aberto, setAberto] = useState<ContatoCadastro | null>(null);
+  const [exportando, setExportando] = useState(false);
 
   useEffect(() => { const espera = setTimeout(() => { setTermo(busca.trim()); setPagina(1); }, 300); return () => clearTimeout(espera); }, [busca]);
   useEffect(() => {
@@ -45,6 +47,30 @@ export function ContatosCadastro({ token }: { token: string }) {
 
   const paginas = Math.max(1, Math.ceil(total / POR_PAGINA));
 
+  /** Só contatos (minimização): nome, telefones, e-mail, responsáveis, bairro e município. Sem nascimento nem endereço completo. */
+  async function exportar() {
+    setExportando(true); setErro("");
+    try {
+      const todos: ContatoCadastro[] = [];
+      for (let offset = 0; ; offset += 100) {
+        const r = await listarContatosCadastro(termo, status, 100, offset, token);
+        todos.push(...r.itens);
+        if (r.itens.length < 100 || todos.length >= r.total) break;
+      }
+      await baixarXlsx("contatos-cadastros-renascer", [{
+        nome: "Contatos",
+        colunas: [
+          { titulo: "Nome", chave: "nome", largura: 36 }, { titulo: "Situação", chave: "situacao" }, { titulo: "Telefone", chave: "telefone", largura: 16 }, { titulo: "WhatsApp", chave: "zap" },
+          { titulo: "Telefone da família", chave: "telefone_familia", largura: 16 }, { titulo: "E-mail", chave: "email", largura: 28 },
+          { titulo: "Responsáveis", chave: "responsaveis_texto", largura: 50 }, { titulo: "Bairro", chave: "bairro", largura: 20 }, { titulo: "Município", chave: "municipio", largura: 18 },
+        ],
+        linhas: todos.map((c) => ({ ...c, situacao: c.status === "inativo" ? "Inativo" : "Ativo", zap: c.whatsapp ? "Sim" : "",
+          responsaveis_texto: c.responsaveis.map((r) => [r.parentesco, r.nome, r.telefone].filter(Boolean).join(": ")).join("; ") })),
+      }], { titulo: "Instituto de Ação Social Renascer · Contatos dos cadastros", filtros: [`Situação: ${status === "ativo" ? "ativos" : status === "inativo" ? "inativos" : "todos"}`, ...(termo ? [`Busca: ${termo}`] : [])], aviso: AVISO_LGPD });
+    } catch (e) { setErro(`Não foi possível exportar: ${(e as Error).message}`); }
+    finally { setExportando(false); }
+  }
+
   return <section className="px-5 py-8 md:px-12"><div className="mx-auto max-w-6xl">
     <header className="mb-8 border-b border-[#e8e3dc] pb-5">
       <h1 className="text-3xl font-semibold">Cadastros</h1>
@@ -56,6 +82,7 @@ export function ContatosCadastro({ token }: { token: string }) {
       <label className="min-w-64 flex-1 text-sm">Buscar pelo nome<input value={busca} placeholder="Digite o nome" onChange={(e) => setBusca(e.target.value)} /></label>
       <label className="w-48 text-sm">Situação<select value={status} onChange={(e) => { setStatus(e.target.value as typeof status); setPagina(1); }}>
         <option value="ativo">Ativos</option><option value="inativo">Inativos</option><option value="todos">Todos</option></select></label>
+      <button className="btn btn-secundario" disabled={!total || exportando} onClick={() => void exportar()}><FileSpreadsheet size={15} />{exportando ? "Exportando…" : "Exportar contatos"}</button>
     </div>
 
     <div className="overflow-x-auto rounded-2xl border border-[#eee9e2] bg-white">

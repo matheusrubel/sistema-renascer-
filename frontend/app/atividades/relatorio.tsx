@@ -1,9 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowLeft, Printer } from "lucide-react";
+import { ArrowLeft, FileSpreadsheet, Printer } from "lucide-react";
 import { relatorioTurma, type RelatorioTurma, type Turma } from "../../src/supabase";
 import { dataBR, diasTexto, escapar, horarioTexto, hojeISO } from "./util";
+import { AVISO_LGPD, baixarXlsx } from "../../src/exportacao";
 
 export function Relatorio({ turma, token, aoVoltar }: { turma: Turma; token: string; aoVoltar: () => void }) {
   const [de, setDe] = useState(turma.data_inicio);
@@ -24,6 +25,30 @@ export function Relatorio({ turma, token, aoVoltar }: { turma: Turma; token: str
   const registros = dados?.participantes.reduce((s, p) => s + p.presencas + p.faltas, 0) ?? 0;
   const presencasTotais = dados?.participantes.reduce((s, p) => s + p.presencas, 0) ?? 0;
   const mediaPresenca = registros ? Math.round((100 * presencasTotais) / registros) : null;
+
+  async function exportar() {
+    if (!dados) return;
+    setErro("");
+    try {
+      await baixarXlsx(`relatorio-turma-${dados.turma.nome}-${dados.periodo.de}-a-${dados.periodo.ate}`.replace(/[^w.-]+/g, "-"), [
+        {
+          nome: "Frequência",
+          colunas: [{ titulo: "Participante", chave: "nome", largura: 36 }, { titulo: "Presenças", chave: "presencas", tipo: "numero" }, { titulo: "Faltas", chave: "faltas", tipo: "numero" }, { titulo: "Presença", chave: "percentual", tipo: "percentual" }],
+          linhas: dados.participantes,
+        },
+        {
+          nome: "Encontros",
+          colunas: [{ titulo: "Data", chave: "data", tipo: "data", largura: 12 }, { titulo: "Situação", chave: "situacao" }, { titulo: "Presentes", chave: "presentes", tipo: "numero" }, { titulo: "Ausentes", chave: "ausentes", tipo: "numero" },
+            { titulo: "Fotos", chave: "fotos", tipo: "numero" }, { titulo: "Motivo do cancelamento", chave: "motivo_cancelamento", largura: 30 }, { titulo: "Planejamento", chave: "planejamento", largura: 40 }, { titulo: "Registro", chave: "relato", largura: 60 }],
+          linhas: dados.encontros.map((e) => ({ ...e, situacao: e.status === "cancelado" ? "Cancelado" : "Realizado", presentes: e.status === "cancelado" ? null : e.presentes, ausentes: e.status === "cancelado" ? null : e.ausentes })),
+        },
+      ], {
+        titulo: `Instituto de Ação Social Renascer · Relatório da turma ${dados.turma.nome} (${dados.turma.atividade})`,
+        filtros: [`Período: ${dataBR(dados.periodo.de)} a ${dataBR(dados.periodo.ate)}`, `Educadores: ${dados.turma.educadores.join(", ") || "—"}`, `${realizados.length} encontro(s) realizado(s), ${cancelados} cancelado(s)${mediaPresenca === null ? "" : `, presença média ${mediaPresenca}%`}`],
+        aviso: AVISO_LGPD,
+      });
+    } catch (e) { setErro((e as Error).message || "Não foi possível gerar a planilha."); }
+  }
 
   function imprimir() {
     if (!dados) return;
@@ -56,6 +81,7 @@ footer{margin-top:20px;color:#78847b;font-size:10px}@media print{body{margin:14m
       <label className="w-48 text-sm">De<input type="date" value={de} onChange={(e) => setDe(e.target.value)} /></label>
       <label className="w-48 text-sm">Até<input type="date" value={ate} min={de} max={hojeISO()} onChange={(e) => setAte(e.target.value)} /></label>
       <button className="btn btn-primario" disabled={carregando || !de || !ate} onClick={() => void gerar()}>{carregando ? "Gerando…" : "Gerar relatório"}</button>
+      {dados && <button className="btn btn-secundario" onClick={() => void exportar()}><FileSpreadsheet size={16} />Exportar Excel</button>}
       {dados && <button className="btn btn-secundario" onClick={imprimir}><Printer size={16} />Imprimir</button>}
     </div>
     {erro && <p role="alert" className="mt-4 rounded-xl bg-red-50 p-3 text-sm text-red-800">{erro}</p>}

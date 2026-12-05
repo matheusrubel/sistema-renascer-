@@ -11,6 +11,7 @@ import {
   obterSessao, registrarAtendimento, registrarEmissaoHistorico,
   type AreaAtendimento, type Atendimento, type Encaminhamento,
 } from "../../src/supabase";
+import { TotaisAtendimentosAba } from "./totais";
 
 type PessoaBusca = { id: string; nome_completo: string; data_nascimento: string; status: string };
 type Catalogos = { tipos: { id: string; nome: string }[]; destinos: { id: string; nome: string }[] };
@@ -57,6 +58,7 @@ export default function AtendimentosPage() {
   const [catalogos, setCatalogos] = useState<Catalogos>({ tipos: [], destinos: [] });
   const [form, setForm] = useState<Formulario | null>(null);
   const [salvando, setSalvando] = useState(false);
+  const [aba, setAba] = useState<"registros" | "totais">("registros");
   const { perguntar } = useDialogos();
 
   const token: string = sessao?.access_token;
@@ -134,6 +136,12 @@ export default function AtendimentosPage() {
     {cabecalho}
     {!podeAbrir && <p className="mb-5 rounded-xl bg-[#f3eef9] p-4 text-sm text-[#4b3b73]">Seu perfil não acessa atendimentos. Os registros são vistos só pela profissional de cada área.</p>}
     {papel === "psicologo" && <p className="mb-5 rounded-xl bg-[#f3eef9] p-4 text-sm text-[#4b3b73]">Dos atendimentos sociais você vê apenas data, tipo e profissional, sem o conteúdo.</p>}
+    {podeAbrir && <div role="tablist" className="mb-5 flex gap-1 border-b border-[#e8e3dc]">
+      {([["registros", "Registros"], ["totais", "Totais"]] as const).map(([id, rotulo]) => <button key={id} role="tab" aria-selected={aba === id} onClick={() => setAba(id)}
+        className={`-mb-px border-b-2 px-4 py-2 text-sm font-medium ${aba === id ? "border-[#332652] text-[#332652]" : "border-transparent text-gray-500 hover:text-[#332652]"}`}>{rotulo}</button>)}
+    </div>}
+    {podeAbrir && aba === "totais" && <TotaisAtendimentosAba token={token} />}
+    {aba === "registros" && <>
     {erro && <p role="alert" className="mb-5 rounded-xl bg-red-50 p-4 text-sm text-red-800">{erro}</p>}
 
     <section aria-label="Buscar pessoa" className="rounded-2xl border border-[#eee9e2] bg-white p-5">
@@ -206,7 +214,7 @@ export default function AtendimentosPage() {
         {a.meu && !a.restrito && !form && <div className="mt-3 flex justify-end"><BotaoIcone rotulo="Corrigir (nova versão)" icone={<Pencil size={16} />} aoClicar={() => setForm({ atendimentoId: a.id, dataHora: a.data_hora, tipoId: "", motivo: a.motivo || "", relato: a.relato || "", combinados: a.combinados || "", encaminhamentos: [] })} /></div>}
       </article>)}</div>
     </section>}
-
+    </>}
   </div></div>;
 }
 
