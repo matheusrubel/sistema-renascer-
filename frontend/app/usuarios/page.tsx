@@ -9,11 +9,12 @@ import {
   atualizarUsuario, criarUsuario, gerarNovaSenhaTemporaria, listarSolicitacoesAcesso, listarUsuarios, obterSessao, resolverSolicitacaoAcesso,
   type Papel, type SolicitacaoAcesso, type UsuarioSistema,
 } from "../../src/supabase";
+import { TrilhaAlteracoes } from "./trilha";
 
 const PAPEIS: { valor: Papel; rotulo: string; descricao: string }[] = [
-  { valor: "admin", rotulo: "Coordenação (administrador)", descricao: "Gerencia usuários, turmas e catálogos. No cadastro vê só contato e endereço. Vê relatórios com totais. Não acessa atendimentos." },
-  { valor: "administrativo", rotulo: "Administrativo", descricao: "Igual à coordenação, mas sem gerenciar usuários: contato e endereço do cadastro, turmas, catálogos e relatórios com totais." },
-  { valor: "recepcao", rotulo: "Recepção", descricao: "Cria e edita cadastros e monta turmas. Não acessa atendimentos nem relatórios." },
+  { valor: "admin", rotulo: "Coordenação (administrador)", descricao: "Gerencia usuários, turmas, catálogos, estoque, parceiros, financeiro, projetos, captação de recursos e patrimônio. No cadastro vê só contato e endereço. Vê relatórios com totais. Não acessa atendimentos." },
+  { valor: "administrativo", rotulo: "Administrativo", descricao: "Igual à coordenação, mas sem gerenciar usuários: contato e endereço do cadastro, turmas, catálogos, estoque, parceiros, financeiro e projetos, captação de recursos, patrimônio e relatórios com totais." },
+  { valor: "recepcao", rotulo: "Recepção", descricao: "Cria e edita cadastros, monta turmas, registra o estoque e consulta parceiros. Ao registrar entradas no estoque, pode ligá-las a uma campanha. Não acessa atendimentos, financeiro, captação, patrimônio nem relatórios." },
   { valor: "psicologo", rotulo: "Psicologia", descricao: "Registra e lê o atendimento psicológico; dos sociais vê só data, tipo e profissional. Edita o cadastro e vê relatórios." },
   { valor: "educador", rotulo: "Educação (educador)", descricao: "Vê só as próprias turmas: registra frequência, diário e fotos. Não acessa cadastro completo, atendimentos nem relatórios." },
   { valor: "assistente_social", rotulo: "Serviço social", descricao: "Registra e lê o atendimento social. Edita o cadastro e vê relatórios." },
@@ -36,6 +37,7 @@ export default function UsuariosPage() {
   const [novo, setNovo] = useState<{ nome: string; email: string; papel: Papel | ""; solicitacaoId?: string }>({ nome: "", email: "", papel: "" });
   const [salvando, setSalvando] = useState(false);
   const [rascunhos, setRascunhos] = useState<Record<string, { nome: string; papel: Papel | "" }>>({});
+  const [aba, setAba] = useState<"usuarios" | "trilha">("usuarios");
   const { confirmar } = useDialogos();
 
   const token: string = sessao?.access_token;
@@ -103,6 +105,12 @@ export default function UsuariosPage() {
 
   return <div className="px-5 py-8 md:px-12"><div className="mx-auto max-w-5xl">
     {cabecalho}
+    <div role="tablist" className="mb-5 flex gap-1 border-b border-[#e8e3dc]">
+      {([["usuarios", "Usuários"], ["trilha", "Trilha de alterações"]] as const).map(([id, rotulo]) => <button key={id} role="tab" aria-selected={aba === id} onClick={() => setAba(id)}
+        className={`-mb-px border-b-2 px-4 py-2 text-sm font-medium ${aba === id ? "border-[#332652] text-[#332652]" : "border-transparent text-gray-500 hover:text-[#332652]"}`}>{rotulo}</button>)}
+    </div>
+    {aba === "trilha" && <TrilhaAlteracoes token={token} />}
+    {aba === "usuarios" && <>
     {erro && <p role="alert" className="mb-5 rounded-xl bg-red-50 p-4 text-sm text-red-800">{erro}</p>}
 
     {senhaGerada && <div role="status" className="mb-6 rounded-2xl border border-[#e6d28a] bg-[#fbf4dc] p-5">
@@ -172,7 +180,8 @@ export default function UsuariosPage() {
     <section aria-label="Perfis de acesso" className="mt-6 rounded-2xl border border-[#eee9e2] bg-white p-5">
       <h2 className="text-lg font-semibold">O que cada perfil acessa</h2>
       <dl className="mt-3 space-y-2 text-sm">{PAPEIS.map((p) => <div key={p.valor}><dt className="inline font-medium">{p.rotulo}: </dt><dd className="inline text-gray-600">{p.descricao}</dd></div>)}</dl>
-      <p className="mt-3 text-xs text-gray-500">Desativar um acesso bloqueia a pessoa imediatamente nos dados, sem apagar o histórico. O sistema sempre mantém ao menos um administrador ativo.</p>
+      <p className="mt-3 text-xs text-gray-500">Desativar um acesso bloqueia a pessoa imediatamente nos dados, sem apagar o histórico. O sistema sempre mantém ao menos um administrador ativo. Toda concessão ou mudança de perfil fica na aba “Trilha de alterações”.</p>
     </section>
+    </>}
   </div></div>;
 }

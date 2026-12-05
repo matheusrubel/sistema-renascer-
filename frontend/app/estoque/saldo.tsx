@@ -1,14 +1,18 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { ArrowDownToLine, ArrowUpFromLine, ClipboardList, ListTree } from "lucide-react";
+import { ArrowDownToLine, ArrowUpFromLine, ClipboardList, FileSpreadsheet, ListTree } from "lucide-react";
 import { BotaoIcone } from "../botao-icone";
 import { dataBR, hojeISO } from "../atividades/util";
 import {
   ORIGENS_ESTOQUE, ajustarLoteEstoque, buscarPessoasTurma, registrarEntradaEstoque, registrarSaidaEstoque,
-  type DestinoEstoque, type ItemEstoque, type LoteEstoque, type SaldosEstoque,
+  type DestinoEstoque, type ItemEstoque, type LoteEstoque, type ParceiroResumo, type SaldosEstoque,
 } from "../../src/supabase";
+import { BuscaParceiro } from "../parceiros/busca-parceiro";
+import { SeletorCampanha } from "../captacao/seletor-campanha";
+import { paraNumero } from "../financeiro/comum";
 import { Janela, diasAte, qtd } from "./comum";
+import { baixarXlsx } from "../../src/exportacao";
 
 type Acao = { tipo: "entrada" | "saida" | "lotes"; item: ItemEstoque } | null;
 
@@ -19,6 +23,7 @@ export function Saldo({ saldos, destinos, gestao, token, aoMudar }: {
   const [busca, setBusca] = useState("");
   const [categoria, setCategoria] = useState("");
   const [aviso, setAviso] = useState("");
+  const [erroExportar, setErroExportar] = useState("");
 
   if (!saldos) return <p className="text-sm text-gray-500">Carregando…</p>;
   const { itens, hoje, dias_alerta } = saldos;
@@ -28,6 +33,31 @@ export function Saldo({ saldos, destinos, gestao, token, aoMudar }: {
   const categorias = [...new Set(itens.map((i) => i.categoria))];
   const visiveis = itens.filter((i) => (!categoria || i.categoria === categoria) && (!busca.trim() || i.nome.toLowerCase().includes(busca.trim().toLowerCase())));
   const concluir = async (mensagem: string) => { setAcao(null); setAviso(mensagem); await aoMudar(); };
+
+  async function exportarSaldo() {
+    setAviso(""); setErroExportar("");
+    try {
+      await baixarXlsx(`saldo-estoque-${hoje}`, [
+        {
+          nome: "Saldo",
+          colunas: [
+            { titulo: "Item", chave: "nome", largura: 30 }, { titulo: "Categoria", chave: "categoria", largura: 20 }, { titulo: "Unidade", chave: "unidade" },
+            { titulo: "Saldo", chave: "saldo", tipo: "numero" }, { titulo: "Estoque mínimo", chave: "estoque_minimo", tipo: "numero" }, { titulo: "Abaixo do mínimo", chave: "abaixo" },
+            { titulo: "Perecível", chave: "perecivel_texto" }, { titulo: "Próxima validade", chave: "proxima_validade", tipo: "data", largura: 14 },
+            { titulo: "Quantidade vencida", chave: "vencido", tipo: "numero" }, { titulo: `Vence em até ${dias_alerta} dias`, chave: "a_vencer", tipo: "numero" },
+            { titulo: "Lotes", chave: "qtd_lotes", tipo: "numero" }, { titulo: "Situação do item", chave: "ativo_texto" },
+          ],
+          linhas: visiveis.map((i) => ({ ...i, abaixo: i.estoque_minimo !== null && i.saldo < Number(i.estoque_minimo) ? "Sim" : "", perecivel_texto: i.perecivel ? "Sim" : "Não",
+            qtd_lotes: i.lotes.length, ativo_texto: i.ativo ? "Ativo" : "Desativado" })),
+        },
+        {
+          nome: "Lotes",
+          colunas: [{ titulo: "Item", chave: "item", largura: 30 }, { titulo: "Unidade", chave: "unidade" }, { titulo: "Validade", chave: "validade", tipo: "data", largura: 12 }, { titulo: "Saldo do lote", chave: "saldo", tipo: "numero" }, { titulo: "Entrada", chave: "entrada", tipo: "data", largura: 12 }],
+          linhas: visiveis.flatMap((i) => i.lotes.map((l) => ({ item: i.nome, unidade: i.unidade, validade: l.validade, saldo: l.saldo, entrada: l.entrada }))),
+        },
+      ], { titulo: "Instituto de Ação Social Renascer · Saldo do estoque", filtros: [`Posição em ${dataBR(hoje)}`, `Categoria: ${categoria || "todas"}`, ...(busca.trim() ? [`Busca: ${busca.trim()}`] : [])] });
+    } catch (e) { setErroExportar((e as Error).message || "Não foi possível gerar a planilha."); }
+  }
 
   return <section>
     <div className="grid gap-3 sm:grid-cols-3">
@@ -47,7 +77,9 @@ export function Saldo({ saldos, destinos, gestao, token, aoMudar }: {
     <div className="mt-5 flex flex-wrap items-end gap-3">
       <label className="min-w-64 flex-1 text-sm">Buscar item<input value={busca} placeholder="Nome do item" onChange={(e) => setBusca(e.target.value)} /></label>
       <label className="w-56 text-sm">Categoria<select value={categoria} onChange={(e) => setCategoria(e.target.value)}><option value="">Todas</option>{categorias.map((c) => <option key={c}>{c}</option>)}</select></label>
+      <button className="btn btn-secundario" disabled={!visiveis.length} onClick={() => void exportarSaldo()}><FileSpreadsheet size={15} />Exportar saldo</button>
     </div>
+    <Erro texto={erroExportar} />
 
     <div className="mt-4 overflow-x-auto rounded-2xl border border-[#eee9e2] bg-white">
       <table className="w-full min-w-[820px] text-left text-sm">
@@ -91,17 +123,29 @@ function Entrada({ item, token, aoFechar, aoSalvar }: { item: ItemEstoque; token
   const [data, setData] = useState(hojeISO());
   const [origem, setOrigem] = useState("pessoa");
   const [doador, setDoador] = useState("");
+  const [parceiro, setParceiro] = useState<ParceiroResumo | null>(null);
   const [observacao, setObservacao] = useState("");
+  const [campanhaId, setCampanhaId] = useState("");
+  const [valorEstimado, setValorEstimado] = useState("");
   const [erro, setErro] = useState("");
   const [salvando, setSalvando] = useState(false);
+
+  // Ao escolher um parceiro cadastrado, a origem acompanha o tipo dele (empresa ou pessoa física).
+  const escolherParceiro = (p: ParceiroResumo | null) => {
+    setParceiro(p);
+    if (p && (p.tipo === "empresa" || p.tipo === "pessoa")) setOrigem(p.tipo);
+  };
 
   async function salvar() {
     const q = Number(quantidade.replace(",", "."));
     if (!(q > 0)) return setErro("Informe uma quantidade maior que zero.");
     if (item.perecivel && !validade) return setErro("Informe a validade: este item é perecível.");
+    const estimado = campanhaId && valorEstimado.trim() ? paraNumero(valorEstimado) : null;
+    if (estimado !== null && Number.isNaN(estimado)) return setErro("Valor estimado inválido. Use, por exemplo, 150,00.");
+    if (estimado !== null && estimado < 0) return setErro("O valor estimado não pode ser negativo.");
     setSalvando(true); setErro("");
     try {
-      await registrarEntradaEstoque({ itemId: item.id, quantidade: q, validade: item.perecivel ? validade : null, data, origem, doador, observacao }, token);
+      await registrarEntradaEstoque({ itemId: item.id, quantidade: q, validade: item.perecivel ? validade : null, data, origem, doador: parceiro ? "" : doador, observacao, parceiroId: parceiro?.id ?? null, campanhaId: campanhaId || null, valorEstimado: estimado }, token);
       await aoSalvar(`Entrada registrada: ${qtd(q)} ${item.unidade} de ${item.nome}.`);
     } catch (e) { setErro((e as Error).message); setSalvando(false); }
   }
@@ -112,7 +156,11 @@ function Entrada({ item, token, aoFechar, aoSalvar }: { item: ItemEstoque; token
       <label className="text-sm">Data da entrada<input type="date" value={data} max={hojeISO()} onChange={(e) => setData(e.target.value)} /></label>
       {item.perecivel && <label className="text-sm">Validade<input type="date" value={validade} onChange={(e) => setValidade(e.target.value)} /></label>}
       <label className="text-sm">Origem<select value={origem} onChange={(e) => setOrigem(e.target.value)}>{Object.entries(ORIGENS_ESTOQUE).map(([v, r]) => <option key={v} value={v}>{r}</option>)}</select></label>
-      <label className="text-sm sm:col-span-2">{origem === "compra" ? "Fornecedor" : "Doador"} <span className="text-gray-400">(opcional)</span><input value={doador} maxLength={140} onChange={(e) => setDoador(e.target.value)} placeholder={origem === "campanha" ? "Ex.: Campanha de Páscoa" : "Nome de quem doou"} /></label>
+      <div className="sm:col-span-2"><BuscaParceiro token={token} valor={parceiro} aoMudar={escolherParceiro} rotulo="Parceiro cadastrado" prefixo={origem === "compra" ? "Fornecedor" : "Doador"} /></div>
+      {!parceiro && <label className="text-sm sm:col-span-2">{origem === "compra" ? "Fornecedor" : "Doador"} <span className="text-gray-400">(opcional, se não for cadastrado)</span><input value={doador} maxLength={140} onChange={(e) => setDoador(e.target.value)} placeholder={origem === "campanha" ? "Ex.: Campanha de Páscoa" : "Nome de quem doou"} /></label>}
+      <SeletorCampanha token={token} valor={campanhaId} aoMudar={(id) => { setCampanhaId(id); if (!id) setValorEstimado(""); }} />
+      {campanhaId && <label className="text-sm">Valor estimado (R$, opcional)<input inputMode="decimal" value={valorEstimado} placeholder="Ex.: 150,00" onChange={(e) => setValorEstimado(e.target.value)} />
+        <span className="mt-1 block text-xs text-gray-500">Usado só no painel de captação.</span></label>}
       <label className="text-sm sm:col-span-2">Observação <span className="text-gray-400">(opcional)</span><input value={observacao} maxLength={300} onChange={(e) => setObservacao(e.target.value)} /></label>
     </div>
     <Erro texto={erro} />

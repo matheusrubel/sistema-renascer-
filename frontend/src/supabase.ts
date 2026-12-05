@@ -203,12 +203,12 @@ export async function listarCadastrosParaExportar(filtros: FiltrosCadastro, toke
   return linhas.map((linha) => ({ name: linha.nome_completo, birthDate: linha.data_nascimento, school: linha.escola, neighborhood: linha.familia?.bairro, referralSource: linha.forma_entrada, priority: linha.situacao_prioritaria, status: linha.status }));
 }
 
-/** Dados sem nomes para os relatórios, entregues pelo banco só aos perfis autorizados. */
+/** Dados sem nomes para os relatórios (migration 025: sem id e sem nascimento; idade em anos e família como código opaco). */
 export async function listarDadosRelatorio(token: string): Promise<any[]> {
   const linhas = (await requisicaoSupabase<LinhaSupabase[]>("/rest/v1/rpc/dados_relatorio_cadastral", { token, metodo: "POST", corpo: {} })) || [];
   return linhas.map((linha) => ({
-    id: linha.id, birthDate: linha.data_nascimento, sex: linha.sexo, referralSource: linha.forma_entrada, referralReason: linha.motivo_encaminhamento,
-    priority: linha.situacao_prioritaria, school: linha.escola, entryDate: linha.data_entrada, family_id: linha.familia_id, neighborhood: linha.bairro,
+    age: linha.idade ?? null, sex: linha.sexo, referralSource: linha.forma_entrada, referralReason: linha.motivo_encaminhamento,
+    priority: linha.situacao_prioritaria, school: linha.escola, entryDate: linha.data_entrada, family: linha.familia, neighborhood: linha.bairro,
   }));
 }
 
@@ -756,7 +756,8 @@ export type CategoriaEstoque = { id: string; nome: string; ativo: boolean };
 export type DestinoEstoque = { id: string; nome: string; tipo: string; ativo: boolean };
 export type MovimentoEstoque = {
   id: string; data: string; tipo: "entrada" | "saida" | "ajuste"; quantidade: number; item: string; item_id: string; unidade: string; categoria: string;
-  validade: string | null; origem_tipo: string | null; doador: string | null; destino: string | null; destino_tipo: string | null; pessoa: string | null;
+  validade: string | null; origem_tipo: string | null; doador: string | null; parceiro_id: string | null; parceiro: string | null; campanha_id?: string | null; campanha?: string | null; valor_estimado?: number | null;
+  destino: string | null; destino_tipo: string | null; pessoa: string | null;
   valor: number | null; motivo: string | null; observacao: string | null; registrado_por: string | null; criado_em: string;
 };
 
@@ -772,11 +773,449 @@ export const salvarItemEstoque = (d: { id?: string | null; nome: string; categor
 export const salvarDestinoEstoque = (id: string | null, nome: string, tipo: string, ativo: boolean, token: string) =>
   rpc<string>("salvar_estoque_destino", { p_id: id, p_nome: nome, p_tipo: tipo, p_ativo: ativo }, token);
 export const definirAlertaEstoque = (dias: number, token: string) => rpc("definir_alerta_estoque", { p_dias: dias }, token);
-export const registrarEntradaEstoque = (d: { itemId: string; quantidade: number; validade: string | null; data: string; origem: string; doador: string; observacao: string }, token: string) =>
-  rpc<string>("registrar_entrada_estoque", { p_item: d.itemId, p_quantidade: d.quantidade, p_validade: d.validade || null, p_data: d.data || null, p_origem_tipo: d.origem, p_doador: d.doador, p_observacao: d.observacao }, token);
+export const registrarEntradaEstoque = (d: { itemId: string; quantidade: number; validade: string | null; data: string; origem: string; doador: string; observacao: string; parceiroId?: string | null; campanhaId?: string | null; valorEstimado?: number | null }, token: string) =>
+  rpc<string>("registrar_entrada_estoque", {
+    p_item: d.itemId, p_quantidade: d.quantidade, p_validade: d.validade || null, p_data: d.data || null, p_origem_tipo: d.origem, p_doador: d.doador, p_observacao: d.observacao,
+    p_parceiro: d.parceiroId || null, p_campanha: d.campanhaId || null, p_valor_estimado: d.campanhaId ? d.valorEstimado ?? null : null,
+  }, token);
 export const registrarSaidaEstoque = (d: { itemId: string; quantidade: number; destinoId: string; data: string; loteId: string | null; pessoaId: string | null; valor: number | null; motivo: string; observacao: string }, token: string) =>
   rpc<number>("registrar_saida_estoque", { p_item: d.itemId, p_quantidade: d.quantidade, p_destino: d.destinoId, p_data: d.data || null, p_lote: d.loteId, p_pessoa: d.pessoaId, p_valor: d.valor, p_motivo: d.motivo, p_observacao: d.observacao }, token);
 export const ajustarLoteEstoque = (loteId: string, contado: number, justificativa: string, token: string) =>
   rpc<number>("ajustar_lote_estoque", { p_lote: loteId, p_contado: contado, p_justificativa: justificativa }, token);
-export const movimentacoesEstoque = (f: { de?: string; ate?: string; itemId?: string; tipo?: string; destinoId?: string }, token: string) =>
-  rpc<MovimentoEstoque[]>("estoque_movimentacoes", { p_de: f.de || null, p_ate: f.ate || null, p_item: f.itemId || null, p_tipo: f.tipo || null, p_destino: f.destinoId || null, p_pessoa: null }, token);
+export const movimentacoesEstoque = (f: { de?: string; ate?: string; itemId?: string; tipo?: string; destinoId?: string; parceiroId?: string }, token: string) =>
+  rpc<MovimentoEstoque[]>("estoque_movimentacoes", { p_de: f.de || null, p_ate: f.ate || null, p_item: f.itemId || null, p_tipo: f.tipo || null, p_destino: f.destinoId || null, p_pessoa: null, p_parceiro: f.parceiroId || null }, token);
+
+// ---------------------------------------------------------------------------
+// Financeiro e projetos (migration 020)
+// Só coordenação e administrativo; toda gravação passa por funções do banco.
+// ---------------------------------------------------------------------------
+export const PAPEIS_FINANCEIRO: string[] = ["admin", "administrativo"];
+export type TipoLancamento = "receita" | "despesa";
+export type SituacaoProjeto = "ativo" | "encerrado" | "arquivado";
+export const TIPOS_LANCAMENTO: Record<TipoLancamento, string> = { receita: "Receita", despesa: "Despesa" };
+export const SITUACOES_PROJETO: Record<SituacaoProjeto, string> = { ativo: "Ativo", encerrado: "Encerrado", arquivado: "Arquivado" };
+export const BUCKET_FINANCEIRO = "financeiro-privado";
+export const TIPOS_COMPROVANTE = TIPOS_TERMO;
+
+export type ContaFin = { id: string; banco: string; agencia: string; conta: string; descricao: string; ativo: boolean; criado_em: string; atualizado_em: string | null };
+export type CentroCusto = { id: string; nome: string; descricao: string | null; ativo: boolean; criado_em: string; atualizado_em: string | null };
+export type CategoriaFin = { id: string; nome: string; tipo: TipoLancamento; ativo: boolean; criado_em: string; atualizado_em: string | null };
+export type ProjetoFin = {
+  id: string; nome: string; finalidade: string | null; financiador: string | null; conta_id: string | null; valor_previsto: number;
+  inicio: string; fim: string; situacao: SituacaoProjeto; criado_em: string; atualizado_em: string | null;
+};
+export type AlertaProjeto = "termina_em_breve" | "vencido_com_saldo" | null;
+export type ProjetoPainel = {
+  id: string; nome: string; financiador: string | null; conta_id: string | null; conta: string | null; valor_previsto: number;
+  inicio: string; fim: string; situacao: SituacaoProjeto; receitas: number; despesas: number; saldo: number;
+  executado_pct: number | null; recebido_pct: number | null; dias_para_fim: number; alerta: AlertaProjeto;
+};
+export type PainelFin = {
+  hoje: string; projetos: ProjetoPainel[];
+  totais: { receitas: number; despesas: number; saldo: number; saldo_ativos: number; projetos_ativos: number };
+};
+export type RateioEntrada = { projetoId: string; centroCustoId: string | null; percentual?: number; valor?: number };
+export type ModoRateio = "percentual" | "valor";
+export type NovoLancamento = {
+  tipo: TipoLancamento; data: string; descricao: string; valor: number; categoriaId: string; contaId: string | null;
+  documento: string; observacao: string; modo: ModoRateio; parceiroId?: string | null; campanhaId?: string | null;
+};
+export type LancamentoFin = {
+  id: string; numero: number; tipo: TipoLancamento; data: string; descricao: string; valor: number; categoria_id: string; categoria: string;
+  conta_id: string | null; conta: string | null; documento: string | null; observacao: string | null; origem: "manual" | "bazar" | "estorno";
+  parceiro_id: string | null; parceiro: string | null; campanha_id?: string | null; campanha?: string | null;
+  estorno_de_numero: number | null; motivo_estorno: string | null; estornado: boolean;
+  estorno: { numero: number; data: string; motivo: string } | null;
+  registrado_por: string | null; criado_em: string;
+  rateios: { projeto_id: string; projeto: string; centro_custo: string | null; percentual: number | null; valor: number }[];
+  comprovantes: { id: string; caminho: string; nome: string | null }[];
+  valor_no_filtro: number;
+};
+export type ListaLancamentos = { total: number; linhas: LancamentoFin[] };
+export type FiltrosFin = {
+  de?: string; ate?: string; tipo?: string; projetoId?: string; centroCustoId?: string; categoriaId?: string; contaId?: string;
+  busca?: string; incluirEstornos?: boolean; parceiroId?: string; campanhaId?: string;
+};
+export type RelatorioFin = {
+  por_projeto: { projeto: string; receitas: number; despesas: number; saldo_periodo: number }[];
+  por_centro: { centro: string; despesas: number; receitas: number }[];
+  por_categoria: { tipo: TipoLancamento; categoria: string; total: number }[];
+  por_mes: { mes: string; receitas: number; despesas: number }[];
+  linhas: {
+    data: string; numero: number; tipo: TipoLancamento; descricao: string; categoria: string; projeto: string; centro: string;
+    valor_parcela: number; documento: string | null; origem: string; comprovantes: number;
+  }[];
+};
+export type ProjetoDetalhe = {
+  projeto: ProjetoFin & { conta: string | null };
+  situacoes: { de: SituacaoProjeto; para: SituacaoProjeto; motivo: string; por: string | null; em: string }[];
+  por_categoria: { tipo: TipoLancamento; categoria: string; total: number }[];
+  receitas: number; despesas: number; saldo: number;
+};
+export type VendaBazar = { id: string; data: string; item: string; quantidade: number; unidade: string; valor: number; observacao: string | null };
+export type Alteracao = { acao: "insert" | "update"; em: string; usuario: string | null; campos_alterados: { campo: string; antes: unknown; depois: unknown }[] };
+
+export const listarContasFin = (token: string) => requisicaoSupabase<ContaFin[]>("/rest/v1/fin_contas?select=*&order=descricao.asc", { token });
+export const listarCentrosCusto = (token: string) => requisicaoSupabase<CentroCusto[]>("/rest/v1/fin_centros_custo?select=*&order=nome.asc", { token });
+export const listarCategoriasFin = (token: string) => requisicaoSupabase<CategoriaFin[]>("/rest/v1/fin_categorias?select=*&order=nome.asc", { token });
+export const listarProjetosFin = (token: string) => requisicaoSupabase<ProjetoFin[]>("/rest/v1/fin_projetos?select=*&order=nome.asc", { token });
+
+export const salvarContaFin = (d: { id?: string | null; banco: string; agencia: string; conta: string; descricao: string; ativo: boolean }, token: string) =>
+  rpc<string>("salvar_fin_conta", { p_id: d.id ?? null, p_banco: d.banco, p_agencia: d.agencia, p_conta: d.conta, p_descricao: d.descricao, p_ativo: d.ativo }, token);
+export const salvarCentroCusto = (id: string | null, nome: string, descricao: string | null, ativo: boolean, token: string) =>
+  rpc<string>("salvar_fin_centro_custo", { p_id: id, p_nome: nome, p_descricao: descricao, p_ativo: ativo }, token);
+export const salvarCategoriaFin = (id: string | null, nome: string, tipo: TipoLancamento, ativo: boolean, token: string) =>
+  rpc<string>("salvar_fin_categoria", { p_id: id, p_nome: nome, p_tipo: tipo, p_ativo: ativo }, token);
+export const salvarProjetoFin = (d: { id?: string | null; nome: string; finalidade: string; financiador: string; contaId: string | null; valorPrevisto: number; inicio: string; fim: string }, token: string) =>
+  rpc<string>("salvar_fin_projeto", {
+    p_dados: { id: d.id ?? null, nome: d.nome, finalidade: d.finalidade, financiador: d.financiador, conta_id: d.contaId || null, valor_previsto: d.valorPrevisto, inicio: d.inicio || null, fim: d.fim || null },
+  }, token);
+export const alterarSituacaoProjeto = (projetoId: string, situacao: SituacaoProjeto, motivo: string, token: string) =>
+  rpc("alterar_situacao_fin_projeto", { p_projeto: projetoId, p_situacao: situacao, p_motivo: motivo }, token);
+
+export const finPainel = (token: string) => rpc<PainelFin>("fin_painel", {}, token);
+export const finProjetoDetalhe = (id: string, token: string) => rpc<ProjetoDetalhe>("fin_projeto_detalhe", { p_projeto: id }, token);
+
+/** Converte os nomes da tela para as chaves do jsonb esperado pelo banco. */
+export const registrarLancamento = (d: NovoLancamento, rateios: RateioEntrada[], token: string) =>
+  rpc<string>("registrar_fin_lancamento", {
+    p_lancamento: {
+      tipo: d.tipo, data: d.data || null, descricao: d.descricao, valor: d.valor, categoria_id: d.categoriaId || null, conta_id: d.contaId || null,
+      documento: d.documento, observacao: d.observacao, modo: d.modo,
+      ...(d.parceiroId !== undefined ? { parceiro_id: d.parceiroId || null } : {}),
+      ...(d.campanhaId !== undefined ? { campanha_id: d.campanhaId || null } : {}),
+    },
+    p_rateios: rateios.map((r) => ({
+      projeto_id: r.projetoId || null, centro_custo_id: r.centroCustoId || null,
+      ...(r.percentual !== undefined ? { percentual: r.percentual } : {}),
+      ...(r.valor !== undefined ? { valor: r.valor } : {}),
+    })),
+  }, token);
+export const estornarLancamento = (id: string, motivo: string, token: string) => rpc<string>("estornar_fin_lancamento", { p_lancamento: id, p_motivo: motivo }, token);
+
+export const listarLancamentos = (f: FiltrosFin, token: string) =>
+  rpc<ListaLancamentos>("fin_lancamentos_lista", {
+    p_filtros: {
+      de: f.de || null, ate: f.ate || null, tipo: f.tipo || null, projeto_id: f.projetoId || null, centro_custo_id: f.centroCustoId || null,
+      categoria_id: f.categoriaId || null, conta_id: f.contaId || null, busca: f.busca?.trim() || null, incluir_estornos: f.incluirEstornos ?? true,
+      ...(f.parceiroId ? { parceiro_id: f.parceiroId } : {}),
+      ...(f.campanhaId ? { campanha_id: f.campanhaId } : {}),
+    },
+  }, token);
+export const relatorioFinanceiro = (f: { de?: string; ate?: string; projetoId?: string; centroCustoId?: string; categoriaId?: string }, token: string) =>
+  rpc<RelatorioFin>("fin_relatorio", {
+    p_filtros: { de: f.de || null, ate: f.ate || null, projeto_id: f.projetoId || null, centro_custo_id: f.centroCustoId || null, categoria_id: f.categoriaId || null },
+  }, token);
+
+/** Envia o comprovante ao bucket privado e registra; se o registro falhar, remove o arquivo enviado. */
+export async function anexarComprovanteFin(lancamentoId: string, arquivo: File, token: string): Promise<string> {
+  const erro = validarArquivo(arquivo, TIPOS_COMPROVANTE);
+  if (erro) throw new Error(erro);
+  const caminho = `lancamentos/${lancamentoId}/${novoUuid()}.${extensaoDoTipo(arquivo.type)}`;
+  await enviarArquivo(caminho, arquivo, token, BUCKET_FINANCEIRO);
+  try {
+    return await rpc<string>("registrar_fin_comprovante", { p_lancamento: lancamentoId, p_caminho: caminho, p_nome: arquivo.name }, token);
+  } catch (falha) {
+    await removerArquivo(caminho, token, BUCKET_FINANCEIRO).catch(() => {});
+    throw falha;
+  }
+}
+export const baixarComprovanteFin = (caminho: string, token: string) => baixarArquivoCadastro(caminho, token, BUCKET_FINANCEIRO);
+
+export const vendasBazarPendentes = (token: string) => rpc<VendaBazar[]>("fin_bazar_pendente", {}, token);
+export const lancarBazar = (d: { movimentos: string[]; projetoId: string; categoriaId: string; contaId: string | null; data: string; descricao: string }, token: string) =>
+  rpc<string>("lancar_bazar_como_receita", {
+    p_movimentos: d.movimentos, p_projeto: d.projetoId || null, p_categoria: d.categoriaId || null, p_conta: d.contaId || null,
+    p_data: d.data || null, p_descricao: d.descricao,
+  }, token);
+
+export const historicoAlteracoes = (tabela: string, id: string, token: string) => rpc<Alteracao[]>("historico_alteracoes", { p_tabela: tabela, p_registro: id }, token);
+
+// ---------------------------------------------------------------------------
+// Doadores, parceiros e prospecção (migration 021)
+// Coordenação e administrativo editam; a recepção só consulta. Valores de receitas só para o financeiro.
+// ---------------------------------------------------------------------------
+export const PAPEIS_PARCEIROS: string[] = ["admin", "administrativo", "recepcao"];
+export const PAPEIS_GESTAO_PARCEIROS: string[] = ["admin", "administrativo"];
+export type TipoParceiro = "empresa" | "pessoa" | "orgao_publico" | "outro";
+export type TipoDoacao = "alimentos" | "roupas" | "dinheiro" | "servicos" | "outro";
+export type EtapaProspeccao = "a_contatar" | "em_contato" | "proposta_enviada" | "parceiro" | "sem_interesse";
+export type TipoContato = "telefone" | "email" | "whatsapp" | "visita" | "reuniao" | "evento" | "outro";
+export const TIPOS_PARCEIRO: Record<TipoParceiro, string> = { empresa: "Empresa", pessoa: "Pessoa física", orgao_publico: "Órgão público", outro: "Outro" };
+export const TIPOS_DOACAO: Record<TipoDoacao, string> = { alimentos: "Alimentos", roupas: "Roupas", dinheiro: "Dinheiro", servicos: "Serviços", outro: "Outro" };
+export const ETAPAS_PROSPECCAO: Record<EtapaProspeccao, string> = {
+  a_contatar: "A contatar", em_contato: "Em contato", proposta_enviada: "Proposta enviada", parceiro: "Parceiro", sem_interesse: "Sem interesse",
+};
+export const TIPOS_CONTATO: Record<TipoContato, string> = {
+  telefone: "Telefone", email: "E-mail", whatsapp: "WhatsApp", visita: "Visita", reuniao: "Reunião", evento: "Evento", outro: "Outro",
+};
+
+export type Epoca = { id: string; nome: string; ativo: boolean; criado_em?: string; atualizado_em?: string | null };
+export type ContatoParceiro = { id?: string | null; nome: string; cargo: string | null; telefone: string | null; email: string | null; principal: boolean };
+export type Parceiro = {
+  id: string; tipo: TipoParceiro; nome: string; documento: string | null; endereco: string | null; cidade: string | null;
+  tipos_doacao: TipoDoacao[]; observacoes: string | null; ativo: boolean; etapa: EtapaProspeccao; proximo_contato: string | null;
+  responsavel_id: string | null; responsavel: string | null; criado_em: string; atualizado_em: string | null;
+};
+export type InteracaoParceiro = {
+  id: string; data: string; tipo_contato: TipoContato; resumo: string; etapa_antes: EtapaProspeccao | null; etapa_depois: EtapaProspeccao | null;
+  proximo_contato: string | null; responsavel: string | null; criado_em: string;
+};
+export type DetalheParceiro = { parceiro: Parceiro; contatos: (ContatoParceiro & { id: string })[]; epocas: { id: string; nome: string }[]; interacoes: InteracaoParceiro[] };
+export type ContatoResumo = { nome: string; telefone: string | null; email: string | null } | null;
+export type ParceiroLista = {
+  id: string; nome: string; tipo: TipoParceiro; cidade: string | null; ativo: boolean; tipos_doacao: TipoDoacao[]; epocas: string[];
+  etapa: EtapaProspeccao; proximo_contato: string | null; contato_principal: ContatoResumo; ultima_doacao: string | null;
+  qtd_entradas: number; total_receitas: number | null;
+};
+export type HistoricoParceiro = {
+  entradas: { id: string; data: string; item: string; quantidade: number; unidade: string; observacao: string | null; campanha?: string | null; valor_estimado?: number | null }[];
+  /** Nulo para quem não acessa o financeiro. */
+  receitas: { id: string; data: string; numero: number; descricao: string; valor: number; projeto: string | null; origem: string; campanha?: string | null; estornado: boolean }[] | null;
+  totais: { entradas: number; receitas_liquidas: number | null };
+};
+export type SituacaoAcompanhamento = "atrasado" | "hoje" | "semana" | "futuro" | "sem_data";
+export type ItemAcompanhamento = {
+  id: string; nome: string; tipo: TipoParceiro; etapa: EtapaProspeccao; proximo_contato: string | null; situacao: SituacaoAcompanhamento;
+  responsavel: string | null; contato_principal: ContatoResumo; ultima_interacao: { data: string; tipo_contato: TipoContato; resumo: string } | null;
+};
+export type FiltrosParceiros = {
+  busca?: string; tipo?: string; tipoDoacao?: string; epocaId?: string; etapa?: string; ativo?: "ativos" | "inativos" | "todos"; de?: string; ate?: string;
+};
+export type DadosParceiro = {
+  id?: string | null; tipo: TipoParceiro; nome: string; documento: string; endereco: string; cidade: string; tiposDoacao: TipoDoacao[];
+  observacoes: string; etapa: EtapaProspeccao; proximoContato: string | null; ativo: boolean;
+};
+export type ParceiroResumo = { id: string; nome: string; tipo: TipoParceiro; cidade: string | null };
+
+export const listarEpocas = (token: string) => requisicaoSupabase<Epoca[]>("/rest/v1/parc_epocas?select=*&order=nome.asc", { token });
+export const salvarEpoca = (id: string | null, nome: string, ativo: boolean, token: string) =>
+  rpc<string>("salvar_parc_epoca", { p_id: id, p_nome: nome, p_ativo: ativo }, token);
+
+export const listarParceiros = (f: FiltrosParceiros, token: string) =>
+  rpc<ParceiroLista[]>("listar_parceiros", {
+    p_filtros: {
+      busca: f.busca?.trim() || null, tipo: f.tipo || null, tipo_doacao: f.tipoDoacao || null, epoca_id: f.epocaId || null,
+      etapa: f.etapa || null, ativo: f.ativo || "ativos", de: f.de || null, ate: f.ate || null,
+    },
+  }, token);
+export const obterParceiro = (id: string, token: string) => rpc<DetalheParceiro>("parceiro_detalhe", { p_id: id }, token);
+
+/** Envia só os dígitos do CPF/CNPJ; contatos fora da lista são desativados pelo banco. */
+export const salvarParceiro = (d: DadosParceiro, contatos: ContatoParceiro[], epocas: string[], token: string) =>
+  rpc<string>("salvar_parceiro", {
+    p_dados: {
+      id: d.id ?? null, tipo: d.tipo, nome: d.nome, documento: d.documento.replace(/\D/g, "") || null, endereco: d.endereco, cidade: d.cidade,
+      tipos_doacao: d.tiposDoacao, observacoes: d.observacoes, etapa: d.etapa, proximo_contato: d.proximoContato || null, ativo: d.ativo,
+    },
+    p_contatos: contatos.map((c) => ({ id: c.id || null, nome: c.nome, cargo: c.cargo || null, telefone: c.telefone || null, email: c.email || null, principal: c.principal })),
+    p_epocas: epocas,
+  }, token);
+
+export const registrarInteracao = (d: { parceiroId: string; data: string; tipo: TipoContato; resumo: string; etapa: EtapaProspeccao | null; proximoContato: string | null }, token: string) =>
+  rpc<string>("registrar_interacao_parceiro", {
+    p_parceiro: d.parceiroId, p_data: d.data || null, p_tipo: d.tipo, p_resumo: d.resumo, p_etapa: d.etapa || null, p_proximo_contato: d.proximoContato || null,
+  }, token);
+
+export const historicoParceiro = (id: string, de: string, ate: string, token: string) =>
+  rpc<HistoricoParceiro>("historico_parceiro", { p_parceiro: id, p_de: de || null, p_ate: ate || null }, token);
+export const acompanhamentoProspeccao = (token: string) => rpc<ItemAcompanhamento[]>("acompanhamento_prospeccao", {}, token);
+export const buscarParceirosResumo = (termo: string, token: string) => rpc<ParceiroResumo[]>("buscar_parceiros_resumo", { p_termo: termo }, token);
+
+// ---------------------------------------------------------------------------
+// Inventário patrimonial (migration 022)
+// Só coordenação e administrativo; localização e situação só mudam por movimentação.
+// ---------------------------------------------------------------------------
+export const PAPEIS_PATRIMONIO: string[] = ["admin", "administrativo"];
+export type OrigemBem = "compra" | "doacao" | "projeto";
+export type SituacaoBem = "em_uso" | "guardado" | "manutencao" | "baixado";
+export type MotivoBaixa = "doacao" | "descarte" | "furto_perda" | "venda" | "outro";
+export type TipoMovBem = "entrada" | "transferencia" | "situacao" | "baixa" | "reativacao";
+export const ORIGENS_BEM: Record<OrigemBem, string> = { compra: "Compra", doacao: "Doação", projeto: "Projeto" };
+export const SITUACOES_BEM: Record<SituacaoBem, string> = { em_uso: "Em uso", guardado: "Guardado", manutencao: "Em manutenção", baixado: "Baixado" };
+export const MOTIVOS_BAIXA: Record<MotivoBaixa, string> = { doacao: "Doação", descarte: "Descarte", furto_perda: "Furto/perda", venda: "Venda", outro: "Outro" };
+export const TIPOS_MOV_BEM: Record<TipoMovBem, string> = { entrada: "Entrada", transferencia: "Transferência", situacao: "Mudança de situação", baixa: "Baixa", reativacao: "Reativação" };
+export const BUCKET_PATRIMONIO = "patrimonio-privado";
+export const TIPOS_DOCUMENTO_BEM = TIPOS_TERMO;
+/** Número de patrimônio com 5 dígitos (00012). */
+export const numeroBem = (numero: number) => String(numero).padStart(5, "0");
+
+export type CategoriaBem = { id: string; nome: string; descricao: string | null; ativo: boolean; criado_em: string; atualizado_em: string | null };
+export type LocalBem = { id: string; nome: string; descricao: string | null; ativo: boolean; criado_em: string; atualizado_em: string | null };
+export type BemLista = {
+  id: string; numero: number; descricao: string; categoria_id: string; categoria: string; origem: OrigemBem;
+  projeto_id: string | null; projeto: string | null; parceiro_id: string | null; parceiro: string | null;
+  parceiro_tipo: TipoParceiro | null; parceiro_cidade: string | null;
+  lancamento_id: string | null; lancamento_numero: number | null; valor_referencia: number | null; documento_numero: string | null;
+  data_entrada: string; localizacao_id: string; localizacao: string; situacao: SituacaoBem; data_baixa: string | null; motivo_baixa: MotivoBaixa | null;
+  responsavel: string | null; observacao: string | null; permanencia_dias: number;
+  ultima_conferencia: { data: string; encontrado: boolean } | null; qtd_documentos: number; criado_em: string; atualizado_em: string | null;
+};
+export type MovimentacaoBem = {
+  id: string; tipo: TipoMovBem; data: string; localizacao_de: string | null; localizacao_para: string | null;
+  situacao_de: SituacaoBem | null; situacao_para: SituacaoBem | null; motivo: string | null; motivo_baixa: MotivoBaixa | null;
+  responsavel: string | null; registrado_por: string | null; criado_em: string;
+};
+export type BemDetalhe = {
+  bem: BemLista & { criado_por: string | null; atualizado_por: string | null };
+  movimentacoes: MovimentacaoBem[];
+  documentos: { id: string; caminho: string; nome: string | null; enviado_por: string | null; enviado_em: string }[];
+  conferencias: { data: string; localizacao: string; encontrado: boolean; observacao: string | null; registrado_por: string | null }[];
+  permanencia_por_local: { localizacao_id: string; localizacao: string; dias: number; periodos: { de: string; ate: string; dias: number }[] }[];
+};
+export type ConferenciaItem = {
+  id: string; numero: number; descricao: string; categoria: string; situacao: SituacaoBem; responsavel: string | null;
+  item: { encontrado: boolean; observacao: string | null } | null; ultima_conferencia: string | null;
+};
+export type ConferenciaLocal = {
+  local: { id: string; nome: string }; data: string;
+  conferencia: { id: string; observacao: string | null; registrado_por: string | null; criado_em: string } | null;
+  bens: ConferenciaItem[];
+};
+export type TotalPatrimonio = { rotulo: string; quantidade: number; valor_total: number };
+export type RelatorioPatrimonio = {
+  por_categoria: TotalPatrimonio[]; por_origem: TotalPatrimonio[]; por_projeto: TotalPatrimonio[];
+  por_localizacao: TotalPatrimonio[]; por_situacao: TotalPatrimonio[]; bens: BemLista[];
+};
+/** situacao vazia = todos menos os baixados; "todas" = inclusive baixados. */
+export type FiltrosBens = {
+  busca?: string; categoriaId?: string; localizacaoId?: string; situacao?: SituacaoBem | "todas" | ""; origem?: string;
+  projetoId?: string; parceiroId?: string; entradaDe?: string; entradaAte?: string;
+};
+export type DadosBem = {
+  id?: string | null; descricao: string; categoriaId: string; origem: OrigemBem; projetoId: string | null; parceiroId: string | null;
+  lancamentoId: string | null; valorReferencia: number | null; documentoNumero: string; dataEntrada: string;
+  localizacaoId: string; situacao: SituacaoBem; responsavel: string; observacao: string;
+};
+export type DadosMovBem = {
+  tipo: Exclude<TipoMovBem, "entrada">; data: string; localizacaoId?: string | null; situacao?: SituacaoBem | null;
+  motivo: string; motivoBaixa?: MotivoBaixa | null; responsavel: string;
+};
+
+export const listarCategoriasBem = (token: string) => requisicaoSupabase<CategoriaBem[]>("/rest/v1/pat_categorias?select=*&order=nome.asc", { token });
+export const listarLocaisBem = (token: string) => requisicaoSupabase<LocalBem[]>("/rest/v1/pat_localizacoes?select=*&order=nome.asc", { token });
+export const salvarCategoriaBem = (id: string | null, nome: string, ativo: boolean, token: string) =>
+  rpc<string>("salvar_pat_categoria", { p_id: id, p_nome: nome, p_ativo: ativo }, token);
+export const salvarLocalBem = (id: string | null, nome: string, descricao: string | null, ativo: boolean, token: string) =>
+  rpc<string>("salvar_pat_localizacao", { p_id: id, p_nome: nome, p_descricao: descricao, p_ativo: ativo }, token);
+
+const filtrosBens = (f: FiltrosBens) => ({
+  busca: f.busca?.trim() || null, categoria_id: f.categoriaId || null, localizacao_id: f.localizacaoId || null, situacao: f.situacao || null,
+  origem: f.origem || null, projeto_id: f.projetoId || null, parceiro_id: f.parceiroId || null, entrada_de: f.entradaDe || null, entrada_ate: f.entradaAte || null,
+});
+export const listarBens = (f: FiltrosBens, token: string) => rpc<BemLista[]>("pat_bens_lista", { p_filtros: filtrosBens(f) }, token);
+export const obterBem = (id: string, token: string) => rpc<BemDetalhe>("pat_bem_detalhe", { p_bem: id }, token);
+/** Na edição o banco ignora localização e situação (mudam só por movimentação). */
+export const salvarBem = (d: DadosBem, token: string) =>
+  rpc<string>("salvar_bem", {
+    p_dados: {
+      id: d.id ?? null, descricao: d.descricao, categoria_id: d.categoriaId || null, origem: d.origem, projeto_id: d.projetoId || null,
+      parceiro_id: d.parceiroId || null, lancamento_id: d.lancamentoId || null, valor_referencia: d.valorReferencia,
+      documento_numero: d.documentoNumero, data_entrada: d.dataEntrada || null, localizacao_id: d.localizacaoId || null,
+      situacao: d.situacao, responsavel: d.responsavel, observacao: d.observacao,
+    },
+  }, token);
+export const movimentarBem = (bemId: string, d: DadosMovBem, token: string) =>
+  rpc<string>("movimentar_bem", {
+    p_bem: bemId,
+    p_dados: {
+      tipo: d.tipo, data: d.data || null, localizacao_id: d.localizacaoId || null, situacao: d.situacao || null,
+      motivo: d.motivo, motivo_baixa: d.motivoBaixa || null, responsavel: d.responsavel,
+    },
+  }, token);
+
+/** Envia o documento (NF, termo de doação) ao bucket privado e registra; se o registro falhar, remove o arquivo. */
+export async function anexarDocumentoBem(bemId: string, arquivo: File, token: string): Promise<string> {
+  const erro = validarArquivo(arquivo, TIPOS_DOCUMENTO_BEM);
+  if (erro) throw new Error(erro);
+  const caminho = `bens/${bemId}/${novoUuid()}.${extensaoDoTipo(arquivo.type)}`;
+  await enviarArquivo(caminho, arquivo, token, BUCKET_PATRIMONIO);
+  try {
+    return await rpc<string>("registrar_documento_bem", { p_bem: bemId, p_caminho: caminho, p_nome: arquivo.name }, token);
+  } catch (falha) {
+    await removerArquivo(caminho, token, BUCKET_PATRIMONIO).catch(() => {});
+    throw falha;
+  }
+}
+export const baixarDocumentoBem = (caminho: string, token: string) => baixarArquivoCadastro(caminho, token, BUCKET_PATRIMONIO);
+
+export const conferenciaLocal = (localId: string, data: string, token: string) =>
+  rpc<ConferenciaLocal>("pat_conferencia_local", { p_local: localId, p_data: data || null }, token);
+export const registrarConferencia = (localId: string, data: string, observacao: string, itens: { bemId: string; encontrado: boolean; observacao?: string }[], token: string) =>
+  rpc<string>("registrar_conferencia", {
+    p_local: localId, p_data: data || null, p_observacao: observacao,
+    p_itens: itens.map((i) => ({ bem_id: i.bemId, encontrado: i.encontrado, observacao: i.observacao?.trim() || null })),
+  }, token);
+export const relatorioPatrimonio = (f: FiltrosBens, token: string) => rpc<RelatorioPatrimonio>("pat_relatorio", { p_filtros: filtrosBens(f) }, token);
+
+// ---------------------------------------------------------------------------
+// Captação de recursos (migration 023) — módulo em validação com o Instituto.
+// Só coordenação e administrativo; o arrecadado é calculado no banco (receitas + valor estimado das entradas).
+// ---------------------------------------------------------------------------
+export const PAPEIS_CAPTACAO: string[] = ["admin", "administrativo"];
+export type SituacaoCampanha = "planejada" | "ativa" | "encerrada" | "cancelada";
+export const SITUACOES_CAMPANHA: Record<SituacaoCampanha, string> = { planejada: "Planejada", ativa: "Ativa", encerrada: "Encerrada", cancelada: "Cancelada" };
+/** Situações em que a campanha recebe receitas e entradas de estoque (encerrada = registro atrasado). */
+export const campanhaRecebe = (s: SituacaoCampanha) => s === "ativa" || s === "encerrada";
+
+export type Campanha = {
+  id: string; nome: string; descricao: string | null; meta: number; inicio: string; fim: string; responsavel: string | null;
+  situacao: SituacaoCampanha; criado_em: string; atualizado_em: string | null;
+};
+export type CampanhaResumo = { id: string; nome: string; situacao: SituacaoCampanha; inicio: string; fim: string };
+export type DoadorCampanha = { parceiro_id: string; parceiro: string; receitas: number; itens_estimado: number; qtd: number };
+export type CampanhaPainel = Omit<Campanha, "criado_em" | "atualizado_em"> & {
+  receitas: number; itens_estimado: number; arrecadado: number; percentual: number; dias_restantes: number | null; qtd_doacoes: number;
+  doadores: DoadorCampanha[]; sem_parceiro: { qtd: number; valor: number };
+};
+export type PainelCaptacao = {
+  hoje: string; campanhas: CampanhaPainel[];
+  totais: { meta: number; receitas: number; itens_estimado: number; arrecadado: number; campanhas: number };
+};
+export type DetalheCampanha = {
+  campanha: Campanha & { criado_por_nome: string | null };
+  receitas: { id: string; data: string; numero: number; descricao: string; valor: number; parceiro_id: string | null; parceiro: string | null; origem: string; estorno_de_numero: number | null; estornado: boolean }[];
+  entradas: { id: string; data: string; item: string; quantidade: number; unidade: string; valor_estimado: number | null; parceiro_id: string | null; parceiro: string | null; doador: string | null; registrado_por: string | null }[];
+};
+export type DadosCampanha = { id?: string | null; nome: string; descricao: string; meta: number; inicio: string; fim: string; responsavel: string; situacao: SituacaoCampanha };
+
+export const listarCampanhas = (token: string) => requisicaoSupabase<Campanha[]>("/rest/v1/cap_campanhas?select=*&order=inicio.desc,nome.asc", { token });
+export const campanhasResumo = (token: string) => rpc<CampanhaResumo[]>("campanhas_resumo", {}, token);
+export const salvarCampanha = (d: DadosCampanha, token: string) =>
+  rpc<string>("salvar_campanha", {
+    p_dados: { id: d.id ?? null, nome: d.nome, descricao: d.descricao, meta: d.meta, inicio: d.inicio || null, fim: d.fim || null, responsavel: d.responsavel, situacao: d.situacao },
+  }, token);
+export const captacaoPainel = (f: { situacao?: string }, token: string) => rpc<PainelCaptacao>("captacao_painel", { p_filtros: { situacao: f.situacao || null } }, token);
+export const campanhaDetalhe = (id: string, token: string) => rpc<DetalheCampanha>("campanha_detalhe", { p_id: id }, token);
+
+// ---------------------------------------------------------------------------
+// Consolidação e LGPD (migration 025): totais de atendimentos, painel inicial e trilha de alterações
+// Contagens de pessoas chegam com a regra de "menos de 3": { quantidade: null, menos_de_3: true } para 1 ou 2.
+// ---------------------------------------------------------------------------
+export type ContagemProtegida = { quantidade: number | null; menos_de_3: boolean };
+export type GrupoContagem = ContagemProtegida & { rotulo: string };
+export type TotaisAtendimentos = {
+  area: AreaAtendimento; periodo: { de: string | null; ate: string | null };
+  total: ContagemProtegida; pessoas_distintas: ContagemProtegida; encaminhamentos: ContagemProtegida;
+  por_mes: GrupoContagem[]; por_tipo: GrupoContagem[]; por_situacao_encaminhamento: GrupoContagem[];
+};
+export const relatorioAtendimentosTotais = (de: string, ate: string, token: string) =>
+  rpc<TotaisAtendimentos>("relatorio_atendimentos_totais", { p_de: de || null, p_ate: ate || null }, token);
+
+export type PainelInicial = {
+  papel: Papel; hoje: string;
+  cadastros?: { ativos: ContagemProtegida; prioritarios: ContagemProtegida };
+  atividades?: { turmas_ativas: number; encontros_semana: number };
+  estoque?: { vencidos: number; a_vencer: number; abaixo_minimo: number };
+  financeiro?: { projetos_ativos: number; alertas: number; saldo_total: number };
+  parceiros?: { contatos_atrasados: number; contatos_semana: number };
+  patrimonio?: { bens_ativos: number; em_manutencao: number; locais_sem_conferencia_90d: number };
+  captacao?: { campanhas_ativas: number; percentual_medio: number | null };
+  atendimentos?: { meus_no_mes: number };
+};
+export const painelInicial = (token: string) => rpc<PainelInicial>("painel_inicial", {}, token);
+
+export type LinhaAuditoria = { id: number; em: string; tabela: string; registro_id: string | null; acao: "insert" | "update"; usuario: string | null; descricao: string | null; campos_alterados: Alteracao["campos_alterados"] };
+export type TrilhaAuditoria = { total: number; limite: number; tabelas: string[]; usuarios: { id: string; nome: string }[]; linhas: LinhaAuditoria[] };
+export const auditoriaListar = (f: { tabela?: string; de?: string; ate?: string; usuarioId?: string }, token: string) =>
+  rpc<TrilhaAuditoria>("auditoria_listar", { p_filtros: { tabela: f.tabela || null, de: f.de || null, ate: f.ate || null, usuario_id: f.usuarioId || null } }, token);

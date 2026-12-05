@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Download, Printer } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FileSpreadsheet, Printer } from "lucide-react";
 import { dataBR, escapar, hojeISO } from "../atividades/util";
 import { ORIGENS_ESTOQUE, movimentacoesEstoque, type DestinoEstoque, type ItemEstoque, type MovimentoEstoque } from "../../src/supabase";
 import { moeda, qtd } from "./comum";
+import { baixarXlsx } from "../../src/exportacao";
 
 const TIPO: Record<MovimentoEstoque["tipo"], string> = { entrada: "Entrada", saida: "Saída", ajuste: "Ajuste" };
 const inicioDoMes = () => `${hojeISO().slice(0, 8)}01`;
@@ -19,11 +20,14 @@ export function Movimentacoes({ itens, destinos, token }: { itens: ItemEstoque[]
   const [carregando, setCarregando] = useState(false);
   const [erro, setErro] = useState("");
 
+  // Só a resposta da última requisição é aplicada (uma resposta antiga não sobrescreve os filtros novos).
+  const requisicao = useRef(0);
   const carregar = useCallback(async () => {
+    const n = ++requisicao.current;
     setCarregando(true); setErro("");
-    try { setLinhas(await movimentacoesEstoque({ de, ate, itemId, tipo, destinoId }, token)); }
-    catch (e) { setErro((e as Error).message); }
-    finally { setCarregando(false); }
+    try { const r = await movimentacoesEstoque({ de, ate, itemId, tipo, destinoId }, token); if (n === requisicao.current) setLinhas(r); }
+    catch (e) { if (n === requisicao.current) setErro((e as Error).message); }
+    finally { if (n === requisicao.current) setCarregando(false); }
   }, [de, ate, itemId, tipo, destinoId, token]);
   useEffect(() => { void carregar(); }, [carregar]);
 
@@ -45,16 +49,40 @@ export function Movimentacoes({ itens, destinos, token }: { itens: ItemEstoque[]
   }, [linhas]);
 
   const detalhe = (l: MovimentoEstoque) => l.tipo === "entrada"
-    ? [ORIGENS_ESTOQUE[l.origem_tipo ?? ""] ?? l.origem_tipo, l.doador].filter(Boolean).join(" · ")
+    ? [ORIGENS_ESTOQUE[l.origem_tipo ?? ""] ?? l.origem_tipo, l.parceiro ?? l.doador, l.campanha ? `Campanha: ${l.campanha}${l.valor_estimado != null ? ` (est. ${moeda(l.valor_estimado)})` : ""}` : ""].filter(Boolean).join(" · ")
     : l.tipo === "saida" ? [l.destino, l.pessoa, l.valor !== null ? moeda(l.valor) : "", l.motivo].filter(Boolean).join(" · ") : l.motivo || "";
 
-  function exportar() {
-    const cab = ["Data", "Tipo", "Item", "Categoria", "Quantidade", "Unidade", "Validade", "Origem/Destino", "Pessoa", "Valor", "Motivo", "Observação", "Registrado por"];
-    const csv = [cab, ...linhas.map((l) => [dataBR(l.data), TIPO[l.tipo], l.item, l.categoria, String(l.quantidade).replace(".", ","), l.unidade, l.validade ? dataBR(l.validade) : "",
-      l.tipo === "entrada" ? [ORIGENS_ESTOQUE[l.origem_tipo ?? ""], l.doador].filter(Boolean).join(" - ") : l.destino ?? "", l.pessoa ?? "", l.valor ?? "", l.motivo ?? "", l.observacao ?? "", l.registrado_por ?? ""])]
-      .map((linha) => linha.map((c) => `"${String(c ?? "").replace(/"/g, '""')}"`).join(";")).join("\r\n");
-    const url = URL.createObjectURL(new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8" }));
-    const a = document.createElement("a"); a.href = url; a.download = `movimentacoes-estoque-${de}-a-${ate}.csv`; a.click(); URL.revokeObjectURL(url);
+  async function exportar() {
+    setErro("");
+    const destinoNome = destinos.find((d) => d.id === destinoId)?.nome;
+    const itemNome = itens.find((i) => i.id === itemId)?.nome;
+    try {
+      await baixarXlsx(`movimentacoes-estoque-${de}-a-${ate}`, [
+        {
+          nome: "Movimentações",
+          colunas: [
+            { titulo: "Data", chave: "data", tipo: "data", largura: 12 }, { titulo: "Tipo", chave: "tipo_texto" }, { titulo: "Item", chave: "item", largura: 28 }, { titulo: "Categoria", chave: "categoria", largura: 18 },
+            { titulo: "Quantidade", chave: "quantidade", tipo: "numero" }, { titulo: "Unidade", chave: "unidade" }, { titulo: "Validade", chave: "validade", tipo: "data", largura: 12 },
+            { titulo: "Origem / destino", chave: "origem_destino", largura: 36 }, { titulo: "Campanha", chave: "campanha", largura: 24 }, { titulo: "Valor estimado", chave: "valor_estimado", tipo: "moeda" },
+            { titulo: "Pessoa", chave: "pessoa", largura: 28 }, { titulo: "Valor", chave: "valor", tipo: "moeda" }, { titulo: "Motivo", chave: "motivo", largura: 28 }, { titulo: "Observação", chave: "observacao", largura: 28 },
+            { titulo: "Registrado por", chave: "registrado_por", largura: 22 },
+          ],
+          linhas: linhas.map((l) => ({
+            ...l, tipo_texto: TIPO[l.tipo],
+            origem_destino: l.tipo === "entrada" ? [ORIGENS_ESTOQUE[l.origem_tipo ?? ""], l.parceiro ?? l.doador].filter(Boolean).join(" - ") : l.destino ?? "",
+          })),
+        },
+        {
+          nome: "Saídas por destino",
+          colunas: [{ titulo: "Destino", chave: "destino", largura: 28 }, { titulo: "Item", chave: "item", largura: 36 }, { titulo: "Quantidade", chave: "quantidade", tipo: "numero" }, { titulo: "Valor arrecadado no destino", chave: "valor", tipo: "moeda", largura: 18 }],
+          linhas: resumo.porDestino.flatMap(([d, v]) => [...v.quantidade.entries()].map(([i, q], n) => ({ destino: d, item: i, quantidade: q, valor: n === 0 && v.valor ? v.valor : null }))),
+        },
+      ], {
+        titulo: "Instituto de Ação Social Renascer · Movimentações de estoque",
+        filtros: [`Período: ${dataBR(de)} a ${dataBR(ate)}`, `Item: ${itemNome ?? "todos"}`, `Tipo: ${tipo ? TIPO[tipo as MovimentoEstoque["tipo"]] : "todos"}`, `Destino: ${destinoNome ?? "todos"}`],
+        aviso: linhas.some((l) => l.pessoa) ? "Contém nomes de pessoas atendidas (doações a famílias) — uso restrito (LGPD)." : undefined,
+      });
+    } catch (e) { setErro((e as Error).message || "Não foi possível gerar a planilha."); }
   }
 
   function imprimir() {
@@ -80,7 +108,7 @@ th,td{text-align:left;padding:4px 6px;border-bottom:1px solid #dce4dc;vertical-a
       <label className="w-40 text-sm">Tipo<select value={tipo} onChange={(e) => setTipo(e.target.value)}><option value="">Todos</option><option value="entrada">Entradas</option><option value="saida">Saídas</option><option value="ajuste">Ajustes</option></select></label>
       <label className="w-48 text-sm">Destino<select value={destinoId} onChange={(e) => setDestinoId(e.target.value)}><option value="">Todos</option>{destinos.map((d) => <option key={d.id} value={d.id}>{d.nome}</option>)}</select></label>
       <div className="ml-auto flex gap-2">
-        <button className="btn btn-secundario" disabled={!linhas.length} onClick={exportar}><Download size={15} />Exportar CSV</button>
+        <button className="btn btn-secundario" disabled={!linhas.length} onClick={() => void exportar()}><FileSpreadsheet size={15} />Exportar Excel</button>
         <button className="btn btn-secundario" disabled={!linhas.length} onClick={imprimir}><Printer size={15} />Imprimir</button>
       </div>
     </div>

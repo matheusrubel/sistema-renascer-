@@ -6,7 +6,12 @@ import { Sidebar, type ItemMenu } from "./sidebar";
 import { obterSessao } from "../src/supabase";
 
 const ITEM_DA_ROTA: Record<string, ItemMenu> = {
+  "/painel": "painel",
   "/estoque": "estoque",
+  "/parceiros": "parceiros",
+  "/financeiro": "financeiro",
+  "/captacao": "captacao",
+  "/patrimonio": "patrimonio",
   "/": "cadastros",
   "/relatorios": "relatorios",
   "/atendimentos": "atendimentos",
