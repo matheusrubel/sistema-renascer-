@@ -30,7 +30,7 @@ export function Relatorio({ turma, token, aoVoltar }: { turma: Turma; token: str
     if (!dados) return;
     setErro("");
     try {
-      await baixarXlsx(`relatorio-turma-${dados.turma.nome}-${dados.periodo.de}-a-${dados.periodo.ate}`.replace(/[^w.-]+/g, "-"), [
+      await baixarXlsx(`relatorio-turma-${dados.turma.nome}-${dados.periodo.de}-a-${dados.periodo.ate}`.replace(/[^\p{L}\p{N}.-]+/gu, "-"), [
         {
           nome: "Frequência",
           colunas: [{ titulo: "Participante", chave: "nome", largura: 36 }, { titulo: "Presenças", chave: "presencas", tipo: "numero" }, { titulo: "Faltas", chave: "faltas", tipo: "numero" }, { titulo: "Presença", chave: "percentual", tipo: "percentual" }],
