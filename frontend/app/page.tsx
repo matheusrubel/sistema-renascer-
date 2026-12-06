@@ -2,15 +2,22 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { alterarStatusPessoa, anexarFoto, anexarTermoAssinado, baixarArquivoCadastro, estatisticasCadastro, listarCadastrosPagina, listarCadastrosParaExportar, obterSessao, PAPEIS_SO_LEITURA_CADASTRO, sair, salvarPessoa, type FiltrosCadastro, TIPOS_FOTO, TIPOS_TERMO, validarArquivo } from "../src/supabase";
+import { alterarStatusPessoa, anexarFoto, anexarTermoAssinado, baixarArquivoCadastro, definirAutorizacaoImagem, estatisticasCadastro, listarCadastrosPagina, listarCadastrosParaExportar, listarAtividades, listarNomesCatalogo, obterSessao, PAPEIS_CADASTRO_BASICO, PAPEIS_SO_LEITURA_CADASTRO, sair, salvarPessoa, type FiltrosCadastro, TIPOS_FOTO, TIPOS_TERMO, validarArquivo } from "../src/supabase";
 import { imprimirTermo, TERMO_VERSAO } from "./termo-consentimento";
 import { AuthPanel } from "./auth-panel";
 import { BotaoIcone } from "./botao-icone";
 import { useDialogos } from "@/components/dialogos";
 import { ChevronLeft, ChevronRight, FileCheck2, FileText, Pencil, Printer, UserCheck, UserX } from "lucide-react";
 import { recordFormMarkup } from "./form-markup";
+import { ContatosCadastro } from "./contatos-cadastro";
+import { AVISO_LGPD, baixarXlsx } from "../src/exportacao";
 
 type Person = { id: string; name: string; birthDate?: string; school?: string; neighborhood?: string; priority?: string; family_id?: string; [field: string]: any };
+
+/** Data de hoje no fuso local (toISOString usa UTC e adianta o dia depois das 21h no Brasil). */
+const hojeLocal = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+
+const escaparHtml = (valor: string) => valor.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" }[c] as string));
 
 /** Marca o campo e mostra a mensagem dentro da página (no lugar da bolha padrão do navegador). */
 function mostrarErroCampo(campo: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement, mensagem = "Preencha este campo.") {
@@ -85,7 +92,7 @@ async function imprimirFicha(person: any, token: string) {
   win.document.close();
 }
 
-export default function Home() {
+function CadastroCompleto() {
   const [session, setSession] = useState<any>(null);
   const { confirmar } = useDialogos();
   const [sessionChecked, setSessionChecked] = useState(false);
@@ -95,6 +102,7 @@ export default function Home() {
   const [total, setTotal] = useState(0);
   const [estatisticas, setEstatisticas] = useState<{ total: number; menores: number; prioritarios: number; familias: number } | null>(null);
   const [versaoDados, setVersaoDados] = useState(0);
+  const [listasCadastro, setListasCadastro] = useState<Record<"activities" | "programs" | "benefits", string[]> | null>(null);
   const [pagina, setPagina] = useState(1);
   const [porPagina, setPorPagina] = useState(10);
   const [exportando, setExportando] = useState(false);
@@ -106,7 +114,9 @@ export default function Home() {
   const [statusFilter, setStatusFilter] = useState("all");
   const [recordStatus, setRecordStatus] = useState<"ativo" | "inativo" | "todos">("ativo");
   useEffect(() => {
-    setSession(obterSessao());
+    const sessaoAtual = obterSessao();
+    if (sessaoAtual?.perfil?.papel === "educador") { window.location.replace("/atividades"); return; }
+    setSession(sessaoAtual);
     setSessionChecked(true);
   }, []);
   const filtros: FiltrosCadastro = { status: recordStatus, busca, faixa: ageFilter as FiltrosCadastro["faixa"], prioridade: statusFilter as FiltrosCadastro["prioridade"] };
@@ -137,6 +147,13 @@ export default function Home() {
       .catch(() => { if (!cancelled) setEstatisticas(null); });
     return () => { cancelled = true; };
   }, [session, recordStatus, versaoDados]);
+  useEffect(() => {
+    if (!session?.access_token || PAPEIS_SO_LEITURA_CADASTRO.includes(session?.perfil?.papel)) return;
+    const token = session.access_token;
+    Promise.all([listarAtividades(token), listarNomesCatalogo("programas", token), listarNomesCatalogo("beneficios", token)])
+      .then(([atividades, programas, beneficios]) => setListasCadastro({ activities: atividades.map((a) => a.nome), programs: programas, benefits: beneficios }))
+      .catch(() => setListasCadastro(null));
+  }, [session]);
   // Espera a pessoa parar de digitar antes de consultar o servidor.
   useEffect(() => {
     const espera = setTimeout(() => setBusca(search.trim()), 350);
@@ -148,8 +165,21 @@ export default function Home() {
     if (!container) return;
     const form = container.querySelector<HTMLFormElement>("#record-form");
     if (!form) return;
+    // Atividades, programas e benefícios vêm do catálogo do banco (gerenciável em Atividades e turmas).
+    const vazios = { activities: "Nenhuma atividade cadastrada.", programs: "Nenhum programa ou projeto cadastrado.", benefits: "Nenhum benefício cadastrado." };
+    if (listasCadastro) for (const campo of ["activities", "programs", "benefits"] as const) {
+      const grupos = Array.from(form.querySelectorAll<HTMLElement>(`input[name="${campo}"]`)).map((i) => i.closest<HTMLElement>(".check-grid")).filter((g, i, todos): g is HTMLElement => !!g && todos.indexOf(g) === i);
+      const grupo = grupos[0];
+      if (!grupo) continue;
+      // O formulário antigo repetia os benefícios em dois lugares; só o primeiro grupo permanece.
+      grupos.slice(1).forEach((extra) => extra.closest("fieldset")?.remove());
+      const nomes = listasCadastro[campo];
+      grupo.innerHTML = nomes.length
+        ? nomes.map((nome) => `<label><input type="checkbox" name="${campo}" value="${escaparHtml(nome)}" /> ${escaparHtml(campo === "benefits" && nome === "Outro benefício" ? "Outro" : nome)}</label>`).join("")
+        : `<p class="consent-hint span-2">${vazios[campo]} A coordenação ou a recepção cadastra em Atividades e turmas.</p>`;
+    }
     const values: Record<string, any> = editing ? { ...editing } : {};
-    if (!values.entryDate) values.entryDate = new Date().toISOString().slice(0, 10);
+    if (!values.entryDate) values.entryDate = hojeLocal();
     for (const field of Array.from(form.elements) as HTMLInputElement[]) {
       if (!field.name || field.type === "file") continue;
       const value = values[field.name];
@@ -202,7 +232,7 @@ export default function Home() {
       imprimirTermo(dados);
     };
     printConsent?.addEventListener("click", printConsentHandler);
-    const today = new Date().toISOString().slice(0, 10);
+    const today = hojeLocal();
     form.querySelectorAll<HTMLInputElement>('input[type="date"]').forEach(input => { input.max = today; });
     const sections = Array.from(form.querySelectorAll<HTMLElement>(".form-section"));
     const steps = Array.from(container.querySelectorAll<HTMLElement>(".step-progress .step"));
@@ -262,6 +292,11 @@ export default function Home() {
           } catch (e) { falhas.push(`termo assinado (${(e as Error).message})`); }
         }
         // Recarrega só o cadastro salvo (não a lista inteira) e o mescla à lista atual.
+        const autorizacao = String(data.imageAuth ?? "");
+        if (autorizacao && autorizacao !== String(editing?.imageAuth ?? "") && salvo.consentId) {
+          try { await definirAutorizacaoImagem(salvo.consentId, autorizacao === "true", session.access_token); }
+          catch (e) { falhas.push(`autorização de imagem (${(e as Error).message})`); }
+        }
         if (!editing) setPagina(1);
         setVersaoDados(versao => versao + 1);
         setShowForm(false); setEditing(null);
@@ -281,7 +316,7 @@ export default function Home() {
     cancel.addEventListener("click", cancelHandler);
     showStep(0);
     return () => { form.removeEventListener("submit", saveHandler); next.removeEventListener("click", nextHandler); previous.removeEventListener("click", prevHandler); cancel.removeEventListener("click", cancelHandler); benefitInputs.forEach(input => input.removeEventListener("change", updateOtherBenefit)); photoInput?.removeEventListener("change", updatePhoto); documentInput?.removeEventListener("change", updateDocument); printConsent?.removeEventListener("click", printConsentHandler); };
-  }, [showForm, editing, session, recordStatus]);
+  }, [showForm, editing, session, recordStatus, listasCadastro]);
 
   useEffect(() => {
     if (!showForm) return;
@@ -335,25 +370,29 @@ export default function Home() {
     }
   }
 
-  async function exportarCsv() {
-    setExportando(true);
-    let linhas: any[];
-    try { linhas = await listarCadastrosParaExportar(filtros, session.access_token); }
-    catch (e) { setError(`Não foi possível exportar: ${(e as Error).message}`); setExportando(false); return; }
-    const colunas = [["Nome", "name"], ["Nascimento", "birthDate"], ["Escola", "school"], ["Bairro", "neighborhood"], ["Forma de entrada", "referralSource"], ["Prioridade", "priority"], ["Status", "status"]] as const;
-    const celula = (valor: unknown) => {
-      let texto = String(valor ?? "");
-      if (/^[\s]*[=+@-]/.test(texto)) texto = `'${texto}`;
-      return `"${texto.replaceAll('"', '""')}"`;
-    };
-    const csv = [colunas.map(([rotulo]) => celula(rotulo)).join(";"), ...linhas.map((person) => colunas.map(([, campo]) => celula(person[campo])).join(";"))].join("\r\n");
-    const url = URL.createObjectURL(new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "cadastros-renascer.csv";
-    link.click();
-    URL.revokeObjectURL(url);
-    setExportando(false);
+  /** Excel só com as colunas mínimas da listagem (sem documentos, saúde, renda ou contatos) e com o aviso de LGPD. */
+  async function exportarExcel() {
+    setExportando(true); setError("");
+    try {
+      const linhas = await listarCadastrosParaExportar(filtros, session.access_token);
+      const filtrosTexto = [
+        `Situação: ${filtros.status === "ativo" ? "ativos" : filtros.status === "inativo" ? "inativos" : "todos"}`,
+        ...(filtros.busca ? [`Busca: ${filtros.busca}`] : []),
+        ...(filtros.faixa !== "all" ? [`Idade: ${{ child: "até 11 anos", teen: "12 a 17 anos", adult: "18 anos ou mais" }[filtros.faixa]}`] : []),
+        ...(filtros.prioridade !== "all" ? [`Acompanhamento: ${filtros.prioridade === "priority" ? "prioritário" : "regular"}`] : []),
+      ];
+      await baixarXlsx("cadastros-renascer", [{
+        nome: "Cadastros",
+        colunas: [
+          { titulo: "Nome", chave: "name", largura: 36 }, { titulo: "Nascimento", chave: "birthDate", tipo: "data", largura: 12 }, { titulo: "Escola", chave: "school", largura: 28 },
+          { titulo: "Bairro", chave: "neighborhood", largura: 22 }, { titulo: "Forma de entrada", chave: "referralSource", largura: 22 },
+          { titulo: "Acompanhamento prioritário", chave: "prioritario", largura: 14 }, { titulo: "Situação do cadastro", chave: "situacao", largura: 12 },
+        ],
+        // A situação prioritária é texto livre (pode trazer dado sensível): na planilha vai só "Sim/Não".
+        linhas: linhas.map((p) => ({ ...p, prioritario: p.priority?.trim() ? "Sim" : "Não", situacao: p.status === "inativo" ? "Inativo" : "Ativo" })),
+      }], { titulo: "Instituto de Ação Social Renascer · Cadastros", filtros: filtrosTexto, aviso: AVISO_LGPD });
+    } catch (e) { setError(`Não foi possível exportar: ${(e as Error).message}`); }
+    finally { setExportando(false); }
   }
 
   if (!sessionChecked) return <main className="grid min-h-screen place-items-center bg-[#f7f5f2] text-sm text-[#817b89]">Carregando...</main>;
@@ -378,7 +417,7 @@ export default function Home() {
         <option value="all">Todas as prioridades</option><option value="priority">Prioritária</option><option value="regular">Acompanhamento</option>
       </select>
       <span className="self-center text-sm text-gray-500">{total} {total === 1 ? "cadastro" : "cadastros"}</span>
-      <button onClick={() => void exportarCsv()} disabled={!total || exportando} className="btn btn-secundario">{exportando ? "Exportando…" : "Exportar CSV"}</button>
+      <button onClick={() => void exportarExcel()} disabled={!total || exportando} className="btn btn-secundario">{exportando ? "Exportando…" : "Exportar Excel"}</button>
     </div>
     <div className="mt-4 overflow-x-auto rounded-2xl border border-[#eee9e2] bg-white">
       <table className="w-full min-w-[850px] text-left text-sm">
@@ -421,4 +460,16 @@ export default function Home() {
   </section>;
 }
 
-
+/** Coordenação e administrativo veem só contato e endereço; os demais perfis, o cadastro completo. */
+export default function Home() {
+  const [sessao, setSessao] = useState<any>(undefined);
+  useEffect(() => {
+    const ler = () => setSessao(obterSessao());
+    ler();
+    window.addEventListener("renascer:sessao", ler);
+    return () => window.removeEventListener("renascer:sessao", ler);
+  }, []);
+  if (sessao === undefined) return <main className="grid min-h-screen place-items-center bg-[#f7f5f2] text-sm text-[#817b89]">Carregando...</main>;
+  if (sessao?.access_token && PAPEIS_CADASTRO_BASICO.includes(sessao?.perfil?.papel)) return <ContatosCadastro token={sessao.access_token} />;
+  return <CadastroCompleto />;
+}

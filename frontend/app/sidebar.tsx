@@ -3,22 +3,30 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Dica } from "@/components/ui/dica";
-import { BarChart3, ChevronUp, HeartHandshake, KeyRound, LogOut, Pin, PinOff, UserCog, Users } from "lucide-react";
+import { Archive, BarChart3, CalendarCheck, Package, ChevronUp, Handshake, HeartHandshake, KeyRound, LayoutDashboard, LogOut, Pin, PinOff, Target, UserCog, Users, Wallet } from "lucide-react";
 import { Sidebar as BarraLateral, SidebarBody, SidebarLabel, SidebarLink, useSidebar } from "@/components/ui/sidebar";
 import { obterSessao, sair } from "../src/supabase";
 
-export type ItemMenu = "cadastros" | "relatorios" | "atendimentos" | "usuarios";
+export type ItemMenu = "painel" | "cadastros" | "relatorios" | "atendimentos" | "atividades" | "estoque" | "parceiros" | "financeiro" | "captacao" | "patrimonio" | "usuarios";
 
 const ROTULO_PAPEL: Record<string, string> = {
-  admin: "Coordenação", recepcao: "Recepção", psicologo: "Psicologia", assistente_social: "Serviço social",
+  admin: "Coordenação", administrativo: "Administrativo", recepcao: "Recepção", psicologo: "Psicologia", assistente_social: "Serviço social", educador: "Educação",
 };
 
 const ICONE = "h-5 w-5";
-const ITENS: { id: ItemMenu; label: string; href: string; icon: React.ReactNode; somenteAdmin?: boolean }[] = [
+/** `papeis` vazio = todos os perfis, exceto o de educador (que só enxerga as atividades e o painel). */
+const ITENS: { id: ItemMenu; label: string; href: string; icon: React.ReactNode; papeis?: string[] }[] = [
+  { id: "painel", label: "Início", href: "/painel", icon: <LayoutDashboard className={ICONE} />, papeis: ["admin", "administrativo", "recepcao", "psicologo", "assistente_social", "educador"] },
   { id: "cadastros", label: "Cadastros", href: "/", icon: <Users className={ICONE} /> },
-  { id: "relatorios", label: "Relatórios cadastrais", href: "/relatorios", icon: <BarChart3 className={ICONE} /> },
-  { id: "atendimentos", label: "Atendimentos", href: "/atendimentos", icon: <HeartHandshake className={ICONE} /> },
-  { id: "usuarios", label: "Usuários e acessos", href: "/usuarios", icon: <UserCog className={ICONE} />, somenteAdmin: true },
+  { id: "relatorios", label: "Relatórios cadastrais", href: "/relatorios", icon: <BarChart3 className={ICONE} />, papeis: ["admin", "administrativo", "psicologo", "assistente_social"] },
+  { id: "atendimentos", label: "Atendimentos", href: "/atendimentos", icon: <HeartHandshake className={ICONE} />, papeis: ["psicologo", "assistente_social"] },
+  { id: "atividades", label: "Atividades e turmas", href: "/atividades", icon: <CalendarCheck className={ICONE} />, papeis: ["admin", "administrativo", "recepcao", "educador"] },
+  { id: "estoque", label: "Estoque e doações", href: "/estoque", icon: <Package className={ICONE} />, papeis: ["admin", "administrativo", "recepcao"] },
+  { id: "parceiros", label: "Parceiros e doadores", href: "/parceiros", icon: <Handshake className={ICONE} />, papeis: ["admin", "administrativo", "recepcao"] },
+  { id: "financeiro", label: "Financeiro e projetos", href: "/financeiro", icon: <Wallet className={ICONE} />, papeis: ["admin", "administrativo"] },
+  { id: "captacao", label: "Captação de recursos", href: "/captacao", icon: <Target className={ICONE} />, papeis: ["admin", "administrativo"] },
+  { id: "patrimonio", label: "Patrimônio", href: "/patrimonio", icon: <Archive className={ICONE} />, papeis: ["admin", "administrativo"] },
+  { id: "usuarios", label: "Usuários e acessos", href: "/usuarios", icon: <UserCog className={ICONE} />, papeis: ["admin"] },
 ];
 
 function Marca({ comNome = true }: { comNome?: boolean }) {
@@ -34,7 +42,7 @@ function Conteudo({ ativo, nome, papel, aoSair }: { ativo: ItemMenu; nome: strin
   const [menu, setMenu] = useState(false);
   // O menu do perfil fecha junto com a barra recolhida.
   useEffect(() => { if (!open) setMenu(false); }, [open]);
-  const itens = ITENS.filter((item) => !item.somenteAdmin || papel === "admin");
+  const itens = ITENS.filter((item) => (item.papeis ? item.papeis.includes(papel) : papel !== "educador"));
   return <>
     <div className="flex min-h-0 flex-1 flex-col">
       <Marca />
